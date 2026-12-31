@@ -20,7 +20,8 @@ States:
 | State | Meaning | Automatic behavior |
 |---|---|---|
 | `delivery_prepared` | Complete intent saved; no send claimed | Resume the exact saved payload on the same day |
-| `delivery_sending` | One process claimed the send | Stop and alert; do not resend |
+| `delivery_sending` | One process claimed the send | Settle from the channel page (below); block only the same kind on the same day |
+| `delivery_unconfirmed` | An older send that could not be proven either way | Never resent; grants wait in the review queue |
 | `delivery_sent` | Telegram acknowledged delivery | Retry database saves only, across day boundaries |
 | `delivery_done` | Grant saves/reminder flags confirmed | Skip this kind for the rest of that day |
 
@@ -35,7 +36,24 @@ conservative **at-most-once attempt after an uncertain result**, not a claim of
 exactly-once delivery. A crash immediately before the HTTP request can also leave
 an unresolved reservation; this favors avoiding duplicate public posts.
 
+## Automatic reconciliation (31 Dec 2026)
+
+One lost answer on 26 Dec 2026 blocked every run until 31 Dec. `recover()` now
+reads the public page `t.me/s/<channel>` at least 30 minutes after the claim:
+
+- one unexplained post within 20 minutes of the claim: `delivery_sent`, records are saved;
+- the page covers the claim and shows no such post: back to `delivery_prepared`;
+- anything else is unknown. Today's kind stays blocked; an older row becomes
+  `delivery_unconfirmed` and the new day continues.
+
+A channel without a public username has no such page, so its result stays unknown.
+A post made by hand in that window can be mistaken for the lost one; the effect is
+that its grants are not repeated. Only requests that cannot have been complete
+(failed connect, timed-out body upload) are repeated within a run.
+
 ## Operator recovery
+
+Normally not needed. The manual procedure remains for private channels.
 
 Inspect unresolved rows without changing anything:
 

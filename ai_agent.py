@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field, ValidationError
 from google import genai
 from google.genai import types
 
+from deadlines import quote_confirms
 from filters import validate_deadline_iso
 from editorial_checks import copy_problem, foreign_enrollment_required
 from selection_policy import Screening, Exclusion, assess, assess_exclusion, normalized, public_costs, supported_quote
@@ -218,6 +219,10 @@ hisobot, reklama, qo'llanma va dasturlar ro'yxati nashr qilinmasin. Ilmiy
 mezbon kerakligi o'zi institutsional grant degani emas: shaxs ariza bera oladimi,
 shuni tekshir. Oldingi yilgi yopilish va yangi ochiq qabulni aralashtirma.
 
+"Yaqinda chiqarilgan postlar" ro'yxatida AYNAN SHU dastur va shu qabul bo'lsa,
+nomi yoki tili boshqacha bo'lsa ham already_posted sababini ko'rsat. Shu
+tashkilotning boshqa dasturi, fakulteti yoki darajasi takror emas.
+
 Pullik xususiy forum/sammit/konferensiyalar avtomatik nashrga chiqmasin:
 paid_private_forum sababini ko'rsat. Universitet/davlat dasturining admission
 fee'si alohida baholanadi. Ariza bepul deb faqat manba tasdiqlasa yoz; ma'lumot
@@ -345,6 +350,8 @@ def _build_prompt(grants: list) -> str:
             lines.append(f"Tizim aniqlagan muddat: {g['deadline_iso']}")
         if g.get("official_evidence_url"):
             lines.append("Dalil: dastur tashkilotchisining rasmiy sahifasi; aggregator tavsifidan ustun.")
+        if g.get("_recent_posts"):
+            lines.append("Shu tashkilotdan yaqinda chiqarilgan postlar: " + "; ".join(g["_recent_posts"]))
         lines.append(f"Mazmuni va talablar: {(g.get('summary') or '')[:6000]}")
         lines.append("")
     lines.append("Eslatma: javobda har bir imkoniyatga uning raqami (index) bilan murojaat qil.")
@@ -513,10 +520,7 @@ def _review_content(data, grants, usage):
         if state == "publish":
             card["conditions"] = list(card["screening"]["mandatory_costs"])
             date = validate_deadline_iso(card.get("deadline_iso"))
-            evidence = card.get("deadline_evidence") or ""
-            from filters import extract_deadline
-            parsed = extract_deadline(evidence) if normalized(evidence) in normalized(source.get("summary")) else None
-            if not date or not parsed or date[:10] != parsed.date().isoformat():
+            if not date or not quote_confirms(date, card.get("deadline_evidence"), source.get("summary")):
                 card["deadline_iso"] = None
             approved.append(card)
         elif state == "reject":
@@ -578,6 +582,11 @@ def _attach_urls(content: dict, grants: list) -> dict:
                   f"({str(card.get('name'))[:40]})")
             bad_deadlines += 1
         card["deadline_iso"] = checked or validate_deadline_iso(source.get("deadline_iso"))
+        if not card["deadline_iso"]:
+            # The official page names no date: the announcement's own date is
+            # still useful, but the post says where it came from.
+            card["deadline_iso"] = validate_deadline_iso(source.get("listing_deadline_iso"))
+            card["deadline_from_listing"] = bool(card["deadline_iso"])
 
         valid.append(card)
         seen_indexes.add(idx)

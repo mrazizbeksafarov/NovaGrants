@@ -9,7 +9,10 @@ import pytest
 import ai_agent
 import database
 import delivery_journal as journal
+import dedup
 import main
+import publishing
+import runtime
 import telegram_bot
 from post_builder import build_post
 from test_reliability import grant, use_database
@@ -73,9 +76,9 @@ def test_insert_race_on_url_with_a_different_key_is_reconciled(monkeypatch):
 def test_legacy_posted_url_is_deduplicated_even_when_every_derived_key_changed(monkeypatch):
     g = grant()
     use_database(monkeypatch, [{"url": g["url"], "url_key": "legacy-key", "status": "posted"}])
-    monkeypatch.setattr(main, "DB_READY", True)
-    monkeypatch.setattr(main, "save_grants_batch", lambda rows: None)
-    assert main.deduplicate([g]) == []
+    monkeypatch.setattr(runtime, "DB_READY", True)
+    monkeypatch.setattr(runtime, "save_grants_batch", lambda rows: None)
+    assert dedup.deduplicate([g]) == []
 
 
 def test_key_claimed_during_legacy_url_promotion_is_reconciled(monkeypatch):
@@ -87,7 +90,7 @@ def test_key_claimed_during_legacy_url_promotion_is_reconciled(monkeypatch):
     assert db.rows[0]["url_key"] == "legacy-key"
 
 
-def test_timeout_blocks_another_send_even_on_the_next_day(monkeypatch):
+def test_unproven_timeout_is_never_resent_but_does_not_stop_the_next_day(monkeypatch):
     db = use_database(monkeypatch)
     def timeout(*args):
         raise telegram_bot.DeliveryUncertain("timeout")
@@ -96,9 +99,13 @@ def test_timeout_blocks_another_send_even_on_the_next_day(monkeypatch):
     old_key = db.rows[0]["url_key"]
     db.rows[0]["url_key"] = old_key[:-10] + "2020-01-01"
     sends = []
-    with pytest.raises(journal.UncertainDelivery):
-        deliver(lambda *args: sends.append(args) or True)
+    assert journal.resume("@Nova_Grants", "digest", lambda *args: sends.append(args) or True) is None
     assert sends == []
+    assert db.rows[0]["status"] == "delivery_unconfirmed"
+    # Its grants wait for a person: the source is known, so nothing reposts it.
+    assert [r["status"] for r in db.rows[1:]] == ["review"]
+    assert database.get_seen_source_keys([grant()["source_key"]]) == {grant()["source_key"]}
+    assert journal.NOTICES
 
 
 def test_ack_write_failure_keeps_unknown_state_and_never_resends(monkeypatch):
@@ -204,13 +211,13 @@ def test_groq_only_official_link_selection(monkeypatch):
 
 def test_nine_selected_grants_make_one_message_and_overflow_is_retryable(monkeypatch):
     grants = [grant(i) for i in range(9)]
-    monkeypatch.setattr(main, "DB_READY", False)
-    monkeypatch.setattr(main, "generate_post_content", lambda batch: {"cards": [
+    monkeypatch.setattr(runtime, "DB_READY", False)
+    monkeypatch.setattr(publishing, "generate_post_content", lambda batch: {"cards": [
         {"name": g["title"], "url": g["url"], "_source": g} for g in batch]})
     posts, saves = [], []
-    monkeypatch.setattr(main, "publish_post", lambda blocks, html: posts.append((blocks, html)) or True)
-    monkeypatch.setattr(main, "save_grants_batch", saves.extend)
-    count = main.publish(grants)
+    monkeypatch.setattr(runtime, "publish_post", lambda blocks, html: posts.append((blocks, html)) or True)
+    monkeypatch.setattr(runtime, "save_grants_batch", saves.extend)
+    count = publishing.publish(grants)
     assert len(posts) == 1 and 0 < count <= 8
     assert telegram_bot.fits_single_message(*posts[0])
     assert len(saves) == count and all(e["status"] == "posted" for e in saves)
@@ -230,25 +237,25 @@ def test_all_unverified_cards_end_quietly_without_recording_rejection(monkeypatc
     # Unproven eligibility is an editorial outcome, not a crashed run: nothing
     # is posted or saved, the admin report says why, and the workflow is green.
     g = grant()
-    monkeypatch.setattr(main, "DB_READY", False)
-    monkeypatch.setattr(main, "generate_post_content", lambda batch: {"cards": [], "unverified_urls": [g["url"]]})
+    monkeypatch.setattr(runtime, "DB_READY", False)
+    monkeypatch.setattr(publishing, "generate_post_content", lambda batch: {"cards": [], "unverified_urls": [g["url"]]})
     saves, posts = [], []
-    monkeypatch.setattr(main, "save_grants_batch", saves.extend)
-    monkeypatch.setattr(main, "publish_post", lambda *args: posts.append(args) or True)
-    assert main.publish([g]) == 0
+    monkeypatch.setattr(runtime, "save_grants_batch", saves.extend)
+    monkeypatch.setattr(runtime, "publish_post", lambda *args: posts.append(args) or True)
+    assert publishing.publish([g]) == 0
     assert saves == [] and posts == []
-    assert any("dalili" in issue for issue in main.PUBLISH_ISSUES)
+    assert any("dalili" in issue for issue in publishing.PUBLISH_ISSUES)
 
 
 def test_unanswered_ai_still_fails_the_run(monkeypatch):
     g = grant()
-    monkeypatch.setattr(main, "DB_READY", False)
-    monkeypatch.setattr(main, "generate_post_content", lambda batch: {
+    monkeypatch.setattr(runtime, "DB_READY", False)
+    monkeypatch.setattr(publishing, "generate_post_content", lambda batch: {
         "cards": [], "unverified_urls": [g["url"]],
         "decisions": [{"url": g["url"], "state": "retry", "reason": "provider_unavailable"}]})
-    monkeypatch.setattr(main, "save_grants_batch", lambda rows: None)
+    monkeypatch.setattr(runtime, "save_grants_batch", lambda rows: None)
     with pytest.raises(RuntimeError, match="AI javobi"):
-        main.publish([g])
+        publishing.publish([g])
 
 
 def test_partial_rich_delivery_is_uncertain_without_html_fallback(monkeypatch):
@@ -272,18 +279,18 @@ def test_partial_html_delivery_never_releases_the_claim(monkeypatch):
 
 def test_pipeline_second_daily_run_does_not_call_ai_or_telegram(monkeypatch):
     db = use_database(monkeypatch)
-    monkeypatch.setattr(main, "DB_READY", True)
-    monkeypatch.setattr(main, "DRY_RUN", False)
-    monkeypatch.setattr(main, "CHANNEL_ID", "@Nova_Grants")
+    monkeypatch.setattr(runtime, "DB_READY", True)
+    monkeypatch.setattr(runtime, "DRY_RUN", False)
+    monkeypatch.setattr(runtime, "CHANNEL_ID", "@Nova_Grants")
     g = grant()
     ai_calls, posts = [], []
     def content(batch):
         ai_calls.append(batch)
         return {"cards": [{"name": g["title"], "url": g["url"], "_source": g}]}
-    monkeypatch.setattr(main, "generate_post_content", content)
-    monkeypatch.setattr(main, "publish_post", lambda *args: posts.append(args) or True)
-    assert main.publish([g]) == 1
-    assert main.publish([grant(2)]) == 0
+    monkeypatch.setattr(publishing, "generate_post_content", content)
+    monkeypatch.setattr(runtime, "publish_post", lambda *args: posts.append(args) or True)
+    assert publishing.publish([g]) == 1
+    assert publishing.publish([grant(2)]) == 0
     assert len(ai_calls) == len(posts) == 1
     assert [r["status"] for r in db.rows] == ["delivery_done", "posted"]
 
@@ -291,9 +298,9 @@ def test_pipeline_second_daily_run_does_not_call_ai_or_telegram(monkeypatch):
 def test_completed_day_exits_before_source_fetch_and_link_resolution(monkeypatch):
     use_database(monkeypatch)
     deliver(lambda *args: True)
-    monkeypatch.setattr(main, "DB_READY", True)
-    monkeypatch.setattr(main, "DRY_RUN", False)
-    monkeypatch.setattr(main, "CHANNEL_ID", "@Nova_Grants")
+    monkeypatch.setattr(runtime, "DB_READY", True)
+    monkeypatch.setattr(runtime, "DRY_RUN", False)
+    monkeypatch.setattr(runtime, "CHANNEL_ID", "@Nova_Grants")
     monkeypatch.setattr(main, "init_db", lambda **kwargs: True)
     monkeypatch.setattr(main, "send_reminders", lambda: None)
     calls = []

@@ -30,11 +30,24 @@ Kelajakdagi xorijiy qabul/ilmiy mezbon taklifi avvaldan xorijda yashashga teng e
 ```
 
 Kunlik jurnal Toshkent sanasi bilan ishlaydi. Tasdiqlangan postdan keyingi baza
-xatosida faqat yozuvlar tiklanadi; post qayta yuborilmaydi. Noma'lum Telegram
-natijasi avtomatik qayta yuborilmaydi. Vaqtinchalik baza xatosi cheklangan
+xatosida faqat yozuvlar tiklanadi; post qayta yuborilmaydi. Telegram javobi
+noma'lum qolsa, keyingi yurish kanalning ochiq sahifasidan post chiqqan-chiqmaganini
+aniqlaydi; aniqlab bo'lmasa ham faqat o'sha kun to'xtaydi, keyingi kunlar emas. Vaqtinchalik baza xatosi cheklangan
 urinishlar bilan tiklanadi. Bitta buzilgan manba yoki sahifa qolganlarini tashlab
 yubormaydi. Yaroqli digest bo'lsa ayrim AI nomzodlari keyinga qoldirilib, yurish
 ogohlantirish bilan tugaydi.
+
+## Kod tuzilmasi
+
+| Fayl | Vazifasi |
+|---|---|
+| `main.py` | bosqichlar tartibi va admin hisoboti |
+| `runtime.py` | quruq sinov kaliti; baza va kanalga yozishning yagona yo'li |
+| `discovery.py`, `retry_memory.py` | yig'ish, saralash, asl havola; ochilmagan havolani 1/3/7/14 kundan keyin qayta sinash |
+| `dedup.py` | takror guruhlari va tashkilotning yaqindagi postlari |
+| `official_evidence.py`, `deadlines.py` | rasmiy sahifa dalili va muddat |
+| `publishing.py`, `reminders.py` | kunlik digest va muddat eslatmasi |
+| `delivery_journal.py`, `channel_state.py` | yuborish jurnali va uni kanal bilan solishtirish |
 
 ## Ishga tushirish
 
@@ -76,12 +89,13 @@ qarori va sababi bor; kalit va providerning xom payloadi saqlanmaydi.
 
 ```bash
 python -m pytest tests/ -q
+NOVA_TEST_DAYS_AHEAD=45 python -m pytest tests/ -q   # testlar boshqa sanada
 python tools/check_rich_spec.py
 python tools/audit_coverage.py --json discovery_audit.json
 python tools/review_queue.py --limit 50
 ```
 
-300 dan ortiq tarmoqsiz regression/integratsiya testi manba, eligibility,
+400 dan ortiq tarmoqsiz regression/integratsiya testi manba, eligibility,
 residence, fees, funding, ranking, deadline, dedup, jurnal va uzilishlarni qamraydi.
 CI Python 3.11/3.13, Ruff, Bandit va dependency auditni bajaradi. `main` talab
 qilingan CI tekshiruvlari bilan himoyalangan.

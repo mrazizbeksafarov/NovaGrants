@@ -9,11 +9,14 @@ import json
 import uuid
 from datetime import datetime, timedelta, timezone
 
+import channel_state
 import database
 from resilience import execute as execute_query
 
 PREFIX = "urn:novagrants:delivery:"
 TZ = timezone(timedelta(hours=5))
+# Operator-visible outcomes of recover(); the run report shows and clears them.
+NOTICES = []
 
 
 class UncertainDelivery(RuntimeError):
@@ -83,18 +86,86 @@ def _finish(row):
     _transition(row, "delivery_sent", "delivery_done")
 
 
-def recover(target):
-    """Repair acknowledged sends, then stop on any unresolved send for this chat."""
+def _claimed_at(row):
+    """When the send was claimed; older rows only have their creation time."""
+    value = _payload(row).get("claimed_at") or row.get("posted_date")
+    try:
+        when = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return when if when.tzinfo else None
+
+
+def _known_message_ids(target):
+    """Messages the journal already explains, so they cannot match a lost send."""
+    rows = (execute_query(_client().select("*").in_("status", ["delivery_done"]))).data or []
+    prefix = f"{PREFIX}{_scope(target)}:"
+    return {m.get("message_id") for r in rows if r.get("url_key", "").startswith(prefix)
+            for m in _payload(r).get("messages") or []}
+
+
+def _reconcile(row, target):
+    """Settle one unanswered send from channel evidence. False = still unknown."""
+    state, message_id = channel_state.delivery_state(target, _claimed_at(row), _known_message_ids(target))
+    day = row["url_key"][-10:]
+    if state == "delivered":
+        payload = _payload(row)
+        payload["messages"] = [{"message_id": message_id, "reconciled": True}]
+        _transition(row, "delivery_sending", "delivery_sent",
+                    {"source_url": json.dumps(payload, ensure_ascii=False)})
+        _finish(row)
+        NOTICES.append(f"{day} posti kanalda topildi (#{message_id}); bazaga saqlandi")
+        return True
+    if state == "absent":
+        # Same day: the saved payload is resumed. Later: its grants were never
+        # recorded, so they simply return to the normal selection.
+        _transition(row, "delivery_sending", "delivery_prepared")
+        NOTICES.append(f"{day} posti kanalga chiqmagan ekan; grantlari qayta saralashga qaytdi")
+        return True
+    return False
+
+
+def _quarantine(row):
+    """An old send that cannot be proven either way must not stop new days.
+
+    It is never resent. Its grants go to the review queue, which also keeps
+    their sources out of automatic selection, so no duplicate can appear.
+    """
+    payload = _payload(row)
+    for entry in payload["saves"]:
+        if entry.get("status", "posted") == "posted":
+            database.save_review(entry["grant"], "unconfirmed_delivery")
+    for url in payload.get("reminder_urls", []):
+        database.mark_reminder_sent(url)
+    _transition(row, "delivery_sending", "delivery_unconfirmed")
+    NOTICES.append(f"{row['url_key'][-10:]} postining natijasi noma'lum qoldi; qayta yuborilmaydi, "
+                   "grantlari tekshiruv navbatida")
+
+
+def recover(target, kind=None):
+    """Repair acknowledged sends and settle unanswered ones for this chat.
+
+    Only an unanswered send of TODAY's own `kind` blocks sending; an old one
+    or another kind never does.
+    """
     rows = (execute_query(_client().select("*")
             .in_("status", ["delivery_sent", "delivery_sending"]))).data or []
     scoped = [r for r in rows if r.get("url_key", "").startswith(f"{PREFIX}{_scope(target)}:")]
+    today = datetime.now(TZ).date().isoformat()
+    blocked = False
     for row in scoped:
         if row["status"] == "delivery_sent":
             _finish(row)
-    if any(r["status"] == "delivery_sending" for r in scoped):
+        elif _reconcile(row, target):
+            continue
+        elif not row["url_key"].endswith(":" + today):
+            _quarantine(row)
+        elif kind is None or f":{kind}:" in row["url_key"]:
+            blocked = True
+    if blocked:
         raise UncertainDelivery(
-            "Oldingi Telegram yuborilishi noma'lum. Kanal va delivery_sending jurnalini "
-            "solishtiring; avtomatik qayta yuborish bloklandi.")
+            "Bugungi Telegram yuborilishi noma'lum; avtomatik qayta yuborish bloklandi. "
+            "Keyingi yurish kanal sahifasini tekshirib o'zi hal qiladi.")
 
 
 def _send(row, sender):
@@ -104,7 +175,9 @@ def _send(row, sender):
         raise UncertainDelivery("Yuborish jurnali tekshirilishi kerak; qayta yuborilmadi")
     payload = _payload(row)
     # Compare-and-set grants exactly one process permission to send.
-    _transition(row, "delivery_prepared", "delivery_sending")
+    payload["claimed_at"] = datetime.now(timezone.utc).isoformat()
+    _transition(row, "delivery_prepared", "delivery_sending",
+                {"source_url": json.dumps(payload, ensure_ascii=False)})
     # Exceptions deliberately leave `sending`: the server may have accepted it.
     delivery = sender(payload["blocks"], payload["html"])
     if not delivery:
@@ -124,14 +197,14 @@ def _send(row, sender):
 
 def resume(target, kind, sender):
     """None = no daily reservation; 0 = already sent; positive = resumed send."""
-    recover(target)
+    recover(target, kind)
     row = _get(_key(target, kind))
     return _send(row, sender) if row else None
 
 
 def deliver(target, kind, blocks, html, saves, sender, count, reminder_urls=()):
     """Persist the complete intent BEFORE making any Telegram write."""
-    recover(target)
+    recover(target, kind)
     key = _key(target, kind)
     row = _get(key)
     if not row:

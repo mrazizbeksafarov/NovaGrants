@@ -8,7 +8,9 @@ import requests
 
 import ai_agent
 import link_resolver
-import main
+import dedup
+import publishing
+import runtime
 import scraper
 import telegram_bot
 from opportunity_content import opportunity_summary
@@ -143,28 +145,28 @@ def test_source_check_detects_stale_rss():
 
 
 def test_duplicate_representative_keeps_richer_eligibility(monkeypatch):
-    monkeypatch.setattr(main, "DB_READY", False)
+    monkeypatch.setattr(runtime, "DB_READY", False)
     sparse = item(1, summary="Research fellowship.")
     rich = item(2)
-    unique = main.deduplicate([sparse, rich])
+    unique = dedup.deduplicate([sparse, rich])
     assert len(unique) == 1 and unique[0]["source_id"] == "source-2"
     assert unique[0]["_aliases"][0]["source_key"] == sparse["source_key"]
 
 
 def test_same_generic_title_at_unrelated_institutions_is_not_merged(monkeypatch):
-    monkeypatch.setattr(main, "DB_READY", False)
+    monkeypatch.setattr(runtime, "DB_READY", False)
     grants = [item(i, title="Global Youth Fellowship", url=f"https://{host}/apply",
                    url_key=f"{host}/apply", fingerprint="same-title")
               for i, host in enumerate(["alpha.example", "beta.example"], 1)]
-    assert len(main.deduplicate(grants)) == 2
+    assert len(dedup.deduplicate(grants)) == 2
 
 
 def test_bridging_source_connects_prior_duplicate_groups(monkeypatch):
-    monkeypatch.setattr(main, "DB_READY", False)
+    monkeypatch.setattr(runtime, "DB_READY", False)
     a = item(1, title="Alpha Leadership Award", url="https://awards.example/alpha", url_key="awards.example/alpha", fingerprint="alpha")
     b = item(2, title="Beta Leadership Award", url="https://awards.example/beta", url_key="awards.example/beta", fingerprint="beta")
     bridge = item(3, title="Bridging Award", url=a["url"], url_key=a["url_key"], fingerprint="beta")
-    unique = main.deduplicate([a, b, bridge])
+    unique = dedup.deduplicate([a, b, bridge])
     assert len(unique) == 1 and len(unique[0]["_aliases"]) == 2
 
 
@@ -372,9 +374,9 @@ def test_table_column_limit_is_enforced():
 
 def test_pipeline_publishes_one_representative_and_records_source_alias(monkeypatch):
     first, second = item(1, summary="Funded research."), item(2)
-    monkeypatch.setattr(main, "DB_READY", False)
-    unique = main.deduplicate([first, second])
-    monkeypatch.setattr(main, "DRY_RUN", False)
+    monkeypatch.setattr(runtime, "DB_READY", False)
+    unique = dedup.deduplicate([first, second])
+    monkeypatch.setattr(runtime, "DRY_RUN", False)
     configure_ai(monkeypatch, [card()])
     monkeypatch.setattr(telegram_bot, "BOT_TOKEN", "test")
     monkeypatch.setattr(telegram_bot, "CHANNEL_ID", "test")
@@ -386,8 +388,8 @@ def test_pipeline_publishes_one_representative_and_records_source_alias(monkeypa
         deliveries.append(payload)
         return True, ""
     monkeypatch.setattr(telegram_bot, "_post", post)
-    monkeypatch.setattr(main, "save_grants_batch", saved.extend)
-    assert main.publish(unique) == 1
+    monkeypatch.setattr(runtime, "save_grants_batch", saved.extend)
+    assert publishing.publish(unique) == 1
     assert len(deliveries) == 1
     assert [row["status"] for row in saved] == ["posted", "duplicate"]
     assert saved[1]["key"] == first["source_key"]
@@ -396,11 +398,11 @@ def test_pipeline_publishes_one_representative_and_records_source_alias(monkeypa
 def test_ai_headline_cannot_label_partial_awards_fully_funded(monkeypatch):
     g = item()
     content = {"headline": "Barchasi to'liq moliyalashtirilgan!", "cards": [{**card(), "_source": g}]}
-    monkeypatch.setattr(main, "generate_post_content", lambda batch: content)
+    monkeypatch.setattr(publishing, "generate_post_content", lambda batch: content)
     captured = []
-    monkeypatch.setattr(main, "publish_post", lambda blocks, html: captured.append((blocks, html)) or True)
-    monkeypatch.setattr(main, "save_grants_batch", lambda *args: None)
-    assert main.publish([g]) == 1
+    monkeypatch.setattr(runtime, "publish_post", lambda blocks, html: captured.append((blocks, html)) or True)
+    monkeypatch.setattr(runtime, "save_grants_batch", lambda *args: None)
+    assert publishing.publish([g]) == 1
     headline = next(b for b in captured[0][0] if b["type"] == "heading" and b["size"] == 2)
     assert headline["text"] == "1 ta yangi xalqaro imkoniyat"
     assert "Barchasi to'liq" not in captured[0][1]

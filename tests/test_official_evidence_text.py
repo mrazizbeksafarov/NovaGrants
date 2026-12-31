@@ -10,7 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
-import main
+import publishing
+import runtime
 import official_evidence
 from opportunity_content import opportunity_summary, readable_text
 from selection_policy import supported_quote
@@ -110,14 +111,14 @@ def test_insufficient_evidence_stays_retryable_not_parked(monkeypatch):
     # 2026-11-13: the editor called NED Hurford ("from around the world")
     # insufficient. Parking such answers hid good calls; they stay retryable.
     g = {**grant(), "official_evidence_url": grant()["url"]}
-    monkeypatch.setattr(main, "DB_READY", False)
-    monkeypatch.setattr(main, "generate_post_content", lambda batch: {
+    monkeypatch.setattr(runtime, "DB_READY", False)
+    monkeypatch.setattr(publishing, "generate_post_content", lambda batch: {
         "cards": [], "unverified_urls": [g["url"]],
         "decisions": [{"url": g["url"], "state": "retry", "reason": "insufficient_evidence"}]})
     held = []
-    monkeypatch.setattr(main, "hold_for_review", lambda grant, reason: held.append(reason))
-    monkeypatch.setattr(main, "save_grants_batch", lambda rows: None)
-    assert main.publish([g]) == 0
+    monkeypatch.setattr(runtime, "hold_for_review", lambda grant, reason: held.append(reason))
+    monkeypatch.setattr(runtime, "save_grants_batch", lambda rows: None)
+    assert publishing.publish([g]) == 0
     assert held == []
 
 
@@ -134,16 +135,16 @@ def test_document_text_keeps_span_split_words(monkeypatch):
 
 def test_misquoted_evidence_stays_retryable(monkeypatch):
     g = {**grant(), "official_evidence_url": grant()["url"]}
-    monkeypatch.setattr(main, "DB_READY", False)
-    monkeypatch.setattr(main, "generate_post_content", lambda batch: {
+    monkeypatch.setattr(runtime, "DB_READY", False)
+    monkeypatch.setattr(publishing, "generate_post_content", lambda batch: {
         "cards": [], "unverified_urls": [g["url"]],
         "decisions": [{"url": g["url"], "state": "retry", "reason": "eligibility_quote_unsupported"}]})
     held = []
-    monkeypatch.setattr(main, "hold_for_review", lambda grant, reason: held.append(reason))
-    monkeypatch.setattr(main, "save_grants_batch", lambda rows: None)
-    assert main.publish([g]) == 0
+    monkeypatch.setattr(runtime, "hold_for_review", lambda grant, reason: held.append(reason))
+    monkeypatch.setattr(runtime, "save_grants_batch", lambda rows: None)
+    assert publishing.publish([g]) == 0
     assert held == []
-    assert any("1 ta nomzod" in issue for issue in main.PUBLISH_ISSUES)
+    assert any("1 ta nomzod" in issue for issue in publishing.PUBLISH_ISSUES)
 
 
 LISTING = ("Applicants from all countries are eligible to apply. The programme covers travel and "

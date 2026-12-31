@@ -7,6 +7,7 @@ from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
 
+from deadlines import official_deadline, iso
 from editorial_checks import foreign_enrollment_required
 from link_resolver import _get, host_of, root_domain, is_aggregator, is_blocked
 from opportunity_content import opportunity_summary, readable_text, ELIGIBILITY_CONTEXT, GEOGRAPHIC_CONTEXT
@@ -18,6 +19,10 @@ MAX_ELIGIBILITY_PAGES = 2
 ELIGIBILITY_LINK = re.compile(
     r"eligib|who can apply|who may apply|country list|list of countries|participating countries"
     r"|nationalit|citizenship|criteria|requirements|qualifications", re.I)
+DEADLINE_LINK = re.compile(
+    r"deadline|important dates|key dates|timeline|how to apply|application process|when to apply"
+    r"|calendar|muddat|ariza topshirish", re.I)
+MAX_DEADLINE_PAGES = 2
 DOCUMENT_FILE = re.compile(r"\.(?:pdf|docx?|xlsx?|pptx?|zip)(?:$|[?#])", re.I)
 CHALLENGE = re.compile(r"verify (?:that )?you are human|just a moment|enable javascript and cookies|access denied", re.I)
 
@@ -63,7 +68,7 @@ def _programme_link(root, url, title):
     return max(choices)[1] if choices else None
 
 
-def _eligibility_links(root, url):
+def _eligibility_links(root, url, pattern=ELIGIBILITY_LINK, limit=MAX_ELIGIBILITY_PAGES):
     """Same-site pages that state who may apply (country lists, criteria).
 
     Many official calls keep nationality rules on a separate "Eligibility" or
@@ -79,11 +84,28 @@ def _eligibility_links(root, url):
                 or DOCUMENT_FILE.search(target) or is_aggregator(target) or is_blocked(target)
                 or root_domain(host_of(target)) != root_domain(host_of(url))):
             continue
-        by_label = bool(ELIGIBILITY_LINK.search(label))
-        if by_label or ELIGIBILITY_LINK.search(target.rsplit("/", 1)[-1] or target):
+        by_label = bool(pattern.search(label))
+        if by_label or pattern.search(target.rsplit("/", 1)[-1] or target):
             seen.add(target)
             links.append((not by_label, len(links), target))
-    return [target for *_, target in sorted(links)[:MAX_ELIGIBILITY_PAGES]]
+    return [target for *_, target in sorted(links)[:limit]]
+
+
+def _deadline(root, text, url):
+    """(date, snippet) from the call page, else from its dates/how-to-apply page."""
+    date, snippet = official_deadline(text)
+    if date:
+        return date, snippet
+    for link in _eligibility_links(root, url, DEADLINE_LINK, MAX_DEADLINE_PAGES):
+        response = _get(link)
+        document = _document(response)
+        final = getattr(response, "url", None) or link
+        if document is None or root_domain(host_of(final)) != root_domain(host_of(url)):
+            continue
+        date, snippet = official_deadline(document[1])
+        if date:
+            return date, snippet
+    return None, ""
 
 
 def _with_eligibility_pages(root, text, url):
@@ -160,6 +182,9 @@ def verify_one(grant):
             root, text = next_document
             final_url = next_url
         html, text, extra_pages = _with_eligibility_pages(root, text, final_url)
+        date, snippet = _deadline(root, text, final_url)
+        if date:
+            grant = {**grant, "official_deadline_iso": iso(date)}
         if not ELIGIBILITY_CONTEXT.search(text) and not _local_call(final_url, text):
             return _listing_evidence(grant, "rasmiy sahifada qatnashish dalili yetarli emas",
                                      opportunity_summary(html, limit=3500))
@@ -169,7 +194,10 @@ def verify_one(grant):
         if foreign_enrollment_required(text):
             return Evidence(grant, "ineligible", "xorijda avvaldan o'qish sharti bor")
         verified = dict(grant)
-        verified["summary"] = opportunity_summary(html, limit=6000)
+        summary = opportunity_summary(html, limit=5700)
+        if snippet and snippet not in summary:
+            summary = f"Application deadline (official):\n{snippet}\n\n{summary}"
+        verified["summary"] = summary
         verified["official_evidence_url"] = final_url
         if extra_pages:
             verified["official_evidence_pages"] = extra_pages

@@ -1,7 +1,11 @@
 import pytest
 
 import ai_agent
-import main
+import dedup
+import discovery
+import publishing
+import reminders
+import runtime
 import official_evidence
 import selection_audit
 from post_builder import build_post
@@ -142,7 +146,7 @@ def test_scholarships_rank_ahead_of_conferences_independently_of_copy_length():
     scholarship = card(screening={**card()["screening"], "program": "degree_scholarship"})
     conference = card(screening={**card()["screening"], "program": "conference"}, summary="Long promotional copy. " * 40)
     assert priority(scholarship) > priority(conference)
-    assert main.discovery_priority({"title": "Government Scholarship", "kind": "official"}) > main.discovery_priority({"title": "Scholarship Forum Fully Funded Assembly"})
+    assert discovery.discovery_priority({"title": "Government Scholarship", "kind": "official"}) > discovery.discovery_priority({"title": "Scholarship Forum Fully Funded Assembly"})
 
 
 def test_no_fee_statement_does_not_capture_a_following_stipend_as_a_fee():
@@ -226,9 +230,9 @@ def test_new_intake_same_official_url_is_held_as_review_not_silent_duplicate(mon
     db = use_database(monkeypatch, [{"url": old["url"], "url_key": old["url_key"], "source_key": old["source_key"],
          "title": old["title"], "status": "posted", "fingerprint": "research"}])
     fresh = item(2, title="Research Fellowship 2027", fingerprint="research")
-    monkeypatch.setattr(main, "DB_READY", True)
-    monkeypatch.setattr(main, "DRY_RUN", False)
-    assert main.deduplicate([fresh]) == []
+    monkeypatch.setattr(runtime, "DB_READY", True)
+    monkeypatch.setattr(runtime, "DRY_RUN", False)
+    assert dedup.deduplicate([fresh]) == []
     reviews = [r for r in db.rows if r["status"] == "review"]
     assert len(reviews) == 1
     assert reviews[0]["url"].startswith("urn:novagrants:review:")
@@ -253,9 +257,9 @@ def test_old_posted_rows_cannot_bypass_current_reminder_policy(monkeypatch):
     from test_reliability import use_database
     source = item()
     db = use_database(monkeypatch, [{"url": source["url"], "url_key": source["url_key"], "status": "posted", "reminder_sent": False}])
-    monkeypatch.setattr(main, "DRY_RUN", False)
-    monkeypatch.setattr(main, "verify_official_pages", lambda rows: [official_evidence.Evidence(source, "ineligible", "foreign_enrolment_required")])
-    assert main.revalidate_reminders([source]) == []
+    monkeypatch.setattr(runtime, "DRY_RUN", False)
+    monkeypatch.setattr(reminders, "verify_official_pages", lambda rows: [official_evidence.Evidence(source, "ineligible", "foreign_enrolment_required")])
+    assert reminders.revalidate_reminders([source]) == []
     assert db.rows[0]["reminder_sent"] is True and db.rows[0]["status"] == "posted"
 
 
@@ -264,17 +268,17 @@ def test_unreadable_reminder_evidence_is_not_published_or_marked_sent(monkeypatc
     from test_reliability import use_database
     source = item()
     db = use_database(monkeypatch, [{"url": source["url"], "url_key": source["url_key"], "status": "posted", "reminder_sent": False}])
-    monkeypatch.setattr(main, "DRY_RUN", False)
-    monkeypatch.setattr(main, "verify_official_pages", lambda rows: [official_evidence.Evidence(source, "retry", "site_down")])
-    assert main.revalidate_reminders([source]) == []
+    monkeypatch.setattr(runtime, "DRY_RUN", False)
+    monkeypatch.setattr(reminders, "verify_official_pages", lambda rows: [official_evidence.Evidence(source, "retry", "site_down")])
+    assert reminders.revalidate_reminders([source]) == []
     assert db.rows[0]["reminder_sent"] is False
 
 
 def test_unverified_source_date_cannot_create_an_urgent_reminder(monkeypatch):
     source = item()
-    monkeypatch.setattr(main, "verify_official_pages", lambda rows: [official_evidence.Evidence(source, "ready")])
-    monkeypatch.setattr(main, "generate_post_content", lambda rows: {"cards": [card(_source=source, deadline_iso=None)]})
-    assert main.revalidate_reminders([source]) == []
+    monkeypatch.setattr(reminders, "verify_official_pages", lambda rows: [official_evidence.Evidence(source, "ready")])
+    monkeypatch.setattr(publishing, "generate_post_content", lambda rows: {"cards": [card(_source=source, deadline_iso=None)]})
+    assert reminders.revalidate_reminders([source]) == []
 
 
 def test_application_fee_stays_visible_when_labelled_a_deposit():
