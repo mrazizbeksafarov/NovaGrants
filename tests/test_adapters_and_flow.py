@@ -9,7 +9,9 @@ import pytest
 import database
 import http_client
 import link_resolver
+import discovery
 import main
+import runtime
 import scraper
 import telegram_bot
 from test_reliability import FakeDatabase
@@ -141,8 +143,8 @@ def test_full_run_deduplicates_publishes_and_persists(monkeypatch, capsys):
     db = FakeDatabase()
     monkeypatch.setattr(database, "supabase", db)
     monkeypatch.setattr(database, "HAS_SEMANTIC_SLUG", True)
-    monkeypatch.setattr(main, "DB_READY", False)
-    monkeypatch.setattr(main, "DRY_RUN", False)
+    monkeypatch.setattr(runtime, "DB_READY", False)
+    monkeypatch.setattr(runtime, "DRY_RUN", False)
     monkeypatch.setattr(main, "init_db", lambda **kwargs: True)
     monkeypatch.setattr(main, "send_reminders", lambda: None)
     import official_evidence
@@ -155,7 +157,7 @@ def test_full_run_deduplicates_publishes_and_persists(monkeypatch, capsys):
         g = item(n, url=f"https://opportunitiespedia.com/post/{n}")
         g["feed_html"] = f'<p>{g["summary"]}</p><a href="{item()["url"]}">Official website</a>'
         raw.append(g)
-    monkeypatch.setattr(main, "fetch_all", lambda: raw)
+    monkeypatch.setattr(discovery, "fetch_all", lambda: raw)
     monkeypatch.setattr(link_resolver, "follow_redirects", lambda url: url)
     configure_ai(monkeypatch, [card()])
     monkeypatch.setattr(telegram_bot, "BOT_TOKEN", "test")

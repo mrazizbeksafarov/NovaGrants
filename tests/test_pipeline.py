@@ -24,7 +24,7 @@ from link_resolver import (
     program_fingerprint, canonical_url_key, resolve_grant,
 )
 from database import make_semantic_slug
-from main import deduplicate
+from dedup import deduplicate
 from post_builder import build_post, usable_cards, _esc_attr, _deadline_label
 from telegram_bot import (
     split_message, utf16_len, sanitize_html, strip_tags_keep_links, _open_tag_stack,

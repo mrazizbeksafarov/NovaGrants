@@ -1,5 +1,6 @@
 # Nova Grants brend muqovasi
 
+Sent file: `assets/nova-grants-cover.jpg` (1280 px, 139 KB; the 2.2 MB PNG upload timed out on 2026-12-26).
 Asset: `assets/nova-grants-cover.png`. Built-in image_gen, 2026-11-11.
 Foydalanuvchi tanlovi: brendli muqova + ixcham digest. Muqova bitta rich
 xabardagi native photo bloki; alohida marketing xabari yuborilmaydi.

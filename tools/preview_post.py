@@ -38,7 +38,7 @@ def render(blocks):
             level = block["size"]
             parts.append(f'<h{level}>{rich_text(block["text"])}</h{level}>')
         elif kind == "photo":
-            parts.append('<img class="cover" src="../assets/nova-grants-cover.png" alt="Nova Grants — Xalqaro imkoniyatlar">')
+            parts.append('<img class="cover" src="../assets/nova-grants-cover.jpg" alt="Nova Grants — Xalqaro imkoniyatlar">')
         elif kind in {"paragraph", "footer"}:
             tag = "footer" if kind == "footer" else "p"
             parts.append(f'<{tag}>{rich_text(block["text"])}</{tag}>')

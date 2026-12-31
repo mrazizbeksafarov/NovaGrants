@@ -9,7 +9,9 @@ import pytest
 
 import ai_agent
 import database
-import main
+import discovery
+import publishing
+import runtime
 import telegram_bot
 import http_client
 from filters import deadline_passed, extract_deadline, validate_deadline_iso
@@ -147,10 +149,10 @@ def test_network_timeout_does_not_retry_all_browser_profiles(monkeypatch):
 
 def test_publish_failure_leaves_sources_retryable(monkeypatch):
     saved = []
-    monkeypatch.setattr(main, "generate_post_content", lambda batch: None)
-    monkeypatch.setattr(main, "save_grants_batch", saved.extend)
+    monkeypatch.setattr(publishing, "generate_post_content", lambda batch: None)
+    monkeypatch.setattr(runtime, "save_grants_batch", saved.extend)
     with pytest.raises(RuntimeError, match="AI"):
-        main.publish([grant()])
+        publishing.publish([grant()])
     assert saved == []
 
 
@@ -158,25 +160,25 @@ def test_telegram_failure_is_not_a_successful_run(monkeypatch):
     saved = []
     g = grant()
     content = {"headline": "New", "cards": [{"name": g["title"], "url": g["url"], "_source": g}]}
-    monkeypatch.setattr(main, "generate_post_content", lambda batch: content)
-    monkeypatch.setattr(main, "publish_post", lambda *args: False)
-    monkeypatch.setattr(main, "save_grants_batch", saved.extend)
+    monkeypatch.setattr(publishing, "generate_post_content", lambda batch: content)
+    monkeypatch.setattr(runtime, "publish_post", lambda *args: False)
+    monkeypatch.setattr(runtime, "save_grants_batch", saved.extend)
     with pytest.raises(RuntimeError, match="Telegram"):
-        main.publish([g])
+        publishing.publish([g])
     assert saved == []
 
 
 def test_all_sources_down_is_not_reported_as_no_new_grants(monkeypatch):
-    monkeypatch.setattr(main, "fetch_all", lambda: [])
+    monkeypatch.setattr(discovery, "fetch_all", lambda: [])
     with pytest.raises(RuntimeError, match="manba"):
-        main.collect_candidates()
+        discovery.collect_candidates()
 
 
 def test_resolver_failure_does_not_permanently_skip_source(monkeypatch):
     saved = []
-    monkeypatch.setattr(main, "resolve_grant", lambda g: {**g, "url": ""})
-    monkeypatch.setattr(main, "save_grants_batch", saved.extend)
-    assert main.resolve_links([grant()]) == []
+    monkeypatch.setattr(discovery, "resolve_grant", lambda g: {**g, "url": ""})
+    monkeypatch.setattr(runtime, "save_grants_batch", saved.extend)
+    assert discovery.resolve_links([grant()]) == []
     assert saved == []
 
 
@@ -185,18 +187,18 @@ def test_resolve_budget_is_shared_across_sources(monkeypatch):
     def resolve(g):
         visited.append(g["source_id"])
         return g
-    monkeypatch.setattr(main, "MAX_RESOLVE_PER_RUN", 3)
-    monkeypatch.setattr(main, "RESOLVE_WORKERS", 1)
-    monkeypatch.setattr(main, "resolve_grant", resolve)
+    monkeypatch.setattr(discovery, "MAX_RESOLVE_PER_RUN", 3)
+    monkeypatch.setattr(discovery, "RESOLVE_WORKERS", 1)
+    monkeypatch.setattr(discovery, "resolve_grant", resolve)
     items = [{**grant(i), "source_id": "first"} for i in range(10)]
     items += [{**grant(99), "source_id": "second"}]
-    main.resolve_links(items)
+    discovery.resolve_links(items)
     assert visited == ["first", "second", "first"]
 
 
 def test_dry_run_preview_never_calls_telegram(monkeypatch):
-    monkeypatch.setattr(main, "DRY_RUN", True)
-    assert main.publish_post([{"type": "paragraph", "text": "Preview"}], "Preview")
+    monkeypatch.setattr(runtime, "DRY_RUN", True)
+    assert runtime.publish_post([{"type": "paragraph", "text": "Preview"}], "Preview")
 
 
 def test_missing_telegram_credentials_returns_failure(monkeypatch):
@@ -214,8 +216,16 @@ def test_admin_target_does_not_require_channel_setting(monkeypatch):
 
 
 def test_expired_numeric_deadline_is_filtered():
-    past = (datetime.now(timezone.utc) - timedelta(days=10)).strftime("%d.%m.%Y")
-    assert deadline_passed(f"Fully funded fellowship. Deadline: {past}.")
+    # 31.01 has one reading. "02.01.2027" could also be 1 February, and must
+    # stay open until both readings pass; that made this test fail by date.
+    year = datetime.now(timezone.utc).year - 1
+    assert deadline_passed(f"Fully funded fellowship. Deadline: 31.01.{year}.")
+
+
+def test_ambiguous_numeric_deadline_stays_open_until_both_readings_pass():
+    year = datetime.now(timezone.utc).year
+    assert not deadline_passed(f"Deadline: 02.01.{year + 1}.")
+    assert deadline_passed(f"Deadline: 02.01.{year - 1}.")
 
 
 def test_event_start_is_not_used_as_application_deadline():
@@ -268,6 +278,16 @@ class Query:
 
     def eq(self, key, value):
         self.filters.append(lambda r: r.get(key) == value)
+        return self
+
+    def gte(self, key, value):
+        self.filters.append(lambda r: str(r.get(key) or "") >= value)
+        return self
+
+    def order(self, *args):
+        return self
+
+    def range(self, *args):
         return self
 
     def is_(self, key, value):
@@ -385,11 +405,11 @@ def test_cards_from_several_batches_share_one_digest(monkeypatch):
         g = batch[0]
         return {"headline": "New", "cards": [{"name": g["title"], "url": g["url"], "_source": g}],
                 "rejected_urls": [item["url"] for item in batch[1:]]}
-    monkeypatch.setattr(main, "generate_post_content", pick_first)
+    monkeypatch.setattr(publishing, "generate_post_content", pick_first)
     posts, saved = [], []
-    monkeypatch.setattr(main, "publish_post", lambda blocks, html: posts.append(blocks) or True)
-    monkeypatch.setattr(main, "save_grants_batch", saved.extend)
-    assert main.publish(grants) == 2
+    monkeypatch.setattr(runtime, "publish_post", lambda blocks, html: posts.append(blocks) or True)
+    monkeypatch.setattr(runtime, "save_grants_batch", saved.extend)
+    assert publishing.publish(grants) == 2
     assert len(posts) == 1
     assert sorted(row["status"] for row in saved).count("posted") == 2
     assert sorted(row["status"] for row in saved).count("skipped") == 8
@@ -398,12 +418,12 @@ def test_cards_from_several_batches_share_one_digest(monkeypatch):
 def test_later_ai_failure_still_publishes_earlier_choices_then_reports(monkeypatch):
     grants = [grant(i) for i in range(10)]
     replies = [{"headline": "New", "cards": [{"name": grants[0]["title"], "url": grants[0]["url"], "_source": grants[0]}]}, None]
-    monkeypatch.setattr(main, "generate_post_content", lambda batch: replies.pop(0))
+    monkeypatch.setattr(publishing, "generate_post_content", lambda batch: replies.pop(0))
     posts, saved = [], []
-    monkeypatch.setattr(main, "publish_post", lambda blocks, html: posts.append(blocks) or True)
-    monkeypatch.setattr(main, "save_grants_batch", saved.extend)
-    assert main.publish(grants) == 1
-    assert main.PUBLISH_ISSUES and "AI" in main.PUBLISH_ISSUES[0]
+    monkeypatch.setattr(runtime, "publish_post", lambda blocks, html: posts.append(blocks) or True)
+    monkeypatch.setattr(runtime, "save_grants_batch", saved.extend)
+    assert publishing.publish(grants) == 1
+    assert publishing.PUBLISH_ISSUES and "AI" in publishing.PUBLISH_ISSUES[0]
     assert len(posts) == 1
     assert [row["status"] for row in saved].count("posted") == 1
     assert all(row["grant"]["url"] not in {g["url"] for g in grants[8:]} for row in saved)
@@ -413,10 +433,10 @@ def test_unverified_grants_are_not_recorded_as_rejected(monkeypatch):
     grants = [grant(i) for i in range(3)]
     content = {"headline": "New", "cards": [{"name": grants[0]["title"], "url": grants[0]["url"], "_source": grants[0]}],
                "unverified_urls": [grants[1]["url"]], "rejected_urls": [grants[2]["url"]]}
-    monkeypatch.setattr(main, "generate_post_content", lambda batch: content)
-    monkeypatch.setattr(main, "publish_post", lambda *args: True)
+    monkeypatch.setattr(publishing, "generate_post_content", lambda batch: content)
+    monkeypatch.setattr(runtime, "publish_post", lambda *args: True)
     saved = []
-    monkeypatch.setattr(main, "save_grants_batch", saved.extend)
-    assert main.publish(grants) == 1
+    monkeypatch.setattr(runtime, "save_grants_batch", saved.extend)
+    assert publishing.publish(grants) == 1
     status = {row["grant"]["url"]: row["status"] for row in saved}
     assert status == {grants[0]["url"]: "posted", grants[2]["url"]: "skipped"}

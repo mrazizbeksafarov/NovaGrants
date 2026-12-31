@@ -33,6 +33,7 @@ from rich_schema import valid_web_url
 
 CHANNEL_TAG = "@Nova_Grants"
 BRAND_LABEL = "NOVA GRANTS"
+LISTING_NOTE = " (e'lon bo'yicha, rasmiy sahifada tekshiring)"
 CTA = "Ariza topshirish va batafsil ma'lumot"
 
 
@@ -183,6 +184,8 @@ def build_rich_blocks(headline: str, cards: list) -> list:
             # The client can render a relative date as an absolute date too.
             # One date node prevents "18-yanvar · 18-yanvar" on those clients.
             deadline_line = [{"type": "bold", "text": "Muddat: "}, deadline_text]
+            if card.get("deadline_from_listing"):
+                deadline_line.append(LISTING_NOTE)
             blocks.append({"type": "paragraph", "text": deadline_line})
         else:
             blocks.append({"type": "footer", "text": "Muddat ko'rsatilmagan"})
@@ -246,7 +249,8 @@ def build_html(headline: str, cards: list) -> str:
 
         deadline = _deadline_label(card.get("deadline_iso"))
         if deadline:
-            parts.append(f"<b>Muddat:</b> {_esc(deadline)}")
+            note = LISTING_NOTE if card.get("deadline_from_listing") else ""
+            parts.append(f"<b>Muddat:</b> {_esc(deadline + note)}")
         else:
             parts.append("<i>Muddat ko'rsatilmagan</i>")
 

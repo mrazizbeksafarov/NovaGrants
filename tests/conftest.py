@@ -1,11 +1,22 @@
 """Offline tests must never load production credentials or open sockets."""
 
+import datetime as _datetime
 import os
 import socket
 import sys
 from pathlib import Path
 
 import pytest
+
+# NOVA_TEST_DAYS_AHEAD runs the whole suite on another day. A test that only
+# passes on some dates stopped the real bot on 22 Nov 2026; CI now checks ahead.
+_ahead = _datetime.timedelta(days=int(os.getenv("NOVA_TEST_DAYS_AHEAD", "0")))
+if _ahead:
+    class _ShiftedDatetime(_datetime.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return super().now(tz) + _ahead
+    _datetime.datetime = _ShiftedDatetime     # before any project module is imported
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ["PYTHON_DOTENV_DISABLED"] = "1"
@@ -32,6 +43,17 @@ def no_network(monkeypatch):
         monkeypatch.setattr(http_client._curl.Session, "request", blocked)
     yield
     assert not attempts, "Offline test tried a network call that application error handling swallowed"
+
+
+@pytest.fixture(autouse=True)
+def isolated_run_state(monkeypatch):
+    """No channel evidence unless a test supplies it; no memory between tests."""
+    import channel_state
+    import delivery_journal
+    import discovery
+    monkeypatch.setattr(channel_state, "fetch_posts", lambda target: None)
+    monkeypatch.setattr(discovery, "RETRIES", {})
+    delivery_journal.NOTICES.clear()
 
 
 @pytest.fixture(autouse=True)

@@ -33,7 +33,7 @@ class Screening(BaseModel):
 
 class Exclusion(BaseModel):
     index: int = Field(strict=True, ge=1)
-    reason: Literal["not_eligible", "institution_only", "closed", "not_opportunity", "self_funded", "insufficient_evidence", "paid_private_forum"]
+    reason: Literal["not_eligible", "institution_only", "closed", "not_opportunity", "self_funded", "insufficient_evidence", "paid_private_forum", "already_posted"]
     evidence: str = Field(default="", description="Verbatim source quote supporting this decision. Missing information is insufficient_evidence, not a permanent rejection. Empty if unavailable.")
 
 
@@ -283,6 +283,9 @@ def assess_exclusion(exclusion, source):
     reason = exclusion["reason"]
     if reason == "insufficient_evidence":
         return Decision("retry", reason)
+    if reason == "already_posted":
+        # Only a list we supplied can prove it; the model cannot invent a repeat.
+        return Decision("reject", reason) if source.get("_recent_posts") else Decision("retry", "repeat_without_history")
     evidence = exclusion.get("evidence", "")
     if len(evidence.strip()) < 8 or normalized(evidence) not in normalized(source.get("summary")):
         return Decision("retry", "exclusion_quote_unsupported")

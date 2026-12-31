@@ -152,10 +152,12 @@ def get_seen_source_keys(source_keys: list, incoming_titles=None) -> set:
     from selection_policy import cycle_hint
     values = list(dict.fromkeys(k for k in source_keys if k))
     for start in range(0, len(values), CHUNK):
-        response = execute_query(supabase.table(TABLE).select("source_key,title")
+        columns = "source_key,title,status" + (",semantic_slug" if HAS_SEMANTIC_SLUG else "")
+        response = execute_query(supabase.table(TABLE).select(columns)
             .in_("source_key", values[start:start+CHUNK])
             .in_("status", ["posted", "skipped", "duplicate", "review"]))
-        found.update(r["source_key"] for r in response.data or [] if r.get("source_key"))
+        found.update(r["source_key"] for r in response.data or []
+                     if r.get("source_key") and not _umbrella_duplicate(r))
         for row in response.data or []:
             key = row.get("source_key")
             year = cycle_hint(row.get("title"))
@@ -166,6 +168,30 @@ def get_seen_source_keys(source_keys: list, incoming_titles=None) -> set:
             cycle_hint(incoming_titles.get(key)) and years.get(key)
             and cycle_hint(incoming_titles[key]) > years[key])}
     return found
+
+
+def _umbrella_duplicate(row):
+    """A "duplicate" that older releases marked only by a shared umbrella name.
+
+    "resco-master.eu:erasmus" said nothing but "this is some Erasmus grant", so
+    such a row does not prove the announcement was handled; look at it again.
+    """
+    from link_resolver import UMBRELLA_NAMES
+    slug = str(row.get("semantic_slug") or "")
+    return row.get("status") == "duplicate" and slug.count(":") == 1 and slug.rsplit(":", 1)[1] in UMBRELLA_NAMES
+
+
+def recent_posts(days=150):
+    """Published grants, so a renamed or translated repeat can be recognised."""
+    if not supabase:
+        return []
+    since, rows, step = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(), [], 1000
+    while True:
+        part = (execute_query(supabase.table(TABLE).select("title,url,posted_date").eq("status", "posted")
+                .gte("posted_date", since).order("id").range(len(rows), len(rows) + step - 1))).data or []
+        rows += part
+        if len(part) < step:
+            return rows
 
 
 def posted_identity_rows(items):

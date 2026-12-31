@@ -9,7 +9,10 @@ import requests
 import ai_agent
 import database
 import delivery_journal as journal
+import discovery
 import main
+import publishing
+import runtime
 import official_evidence
 import resilience
 import scraper
@@ -164,10 +167,10 @@ def test_one_resolver_exception_does_not_discard_healthy_candidates(monkeypatch)
         if g["title"].endswith("1"):
             raise ValueError("bad article")
         return g
-    monkeypatch.setattr(main, "resolve_grant", resolve)
-    rows = main.resolve_links([grant(1), grant(2)])
+    monkeypatch.setattr(discovery, "resolve_grant", resolve)
+    rows = discovery.resolve_links([grant(1), grant(2)])
     assert [g["title"] for g in rows] == [grant(2)["title"]]
-    assert main.RESOLVE_ISSUES == ["ValueError"]
+    assert discovery.RESOLVE_ISSUES == ["ValueError"]
 
 
 def test_broken_adapter_and_malformed_rows_do_not_kill_healthy_source(monkeypatch):
@@ -192,8 +195,8 @@ def test_bad_field_types_and_non_web_source_urls_do_not_reach_the_editor(monkeyp
 
 
 def test_invalid_resolver_return_value_is_isolated(monkeypatch):
-    monkeypatch.setattr(main, "resolve_grant", lambda g: None if g["title"].endswith("1") else g)
-    assert len(main.resolve_links([grant(1), grant(2)])) == 1
+    monkeypatch.setattr(discovery, "resolve_grant", lambda g: None if g["title"].endswith("1") else g)
+    assert len(discovery.resolve_links([grant(1), grant(2)])) == 1
 
 
 def page(text, url=None):
@@ -272,7 +275,7 @@ def test_cost_heading_keeps_the_following_bullet_values():
 
 def test_large_official_evidence_is_batched_without_truncating_constraints():
     rows = [{**grant(n), "summary": "x" * 5900 + " critical final restriction"} for n in range(8)]
-    batches = list(main.editorial_batches(rows))
+    batches = list(publishing.editorial_batches(rows))
     assert sum(map(len, batches)) == 8
     assert max(len(b) for b in batches) <= 2
     assert all("critical final restriction" in ai_agent._build_prompt(b) for b in batches)
@@ -286,42 +289,42 @@ def test_model_transport_timeout_opens_circuit_for_the_rest_of_the_run(monkeypat
 
 
 def test_editorial_request_limit_leaves_unprocessed_grants_retryable(monkeypatch):
-    monkeypatch.setattr(main, "DB_READY", False)
+    monkeypatch.setattr(runtime, "DB_READY", False)
     calls, saves, sends = [], [], []
     def select(batch):
         calls.append(batch)
         g = batch[0]
         return {"cards": [{"name": g["title"], "url": g["url"], "_source": g}]}
-    monkeypatch.setattr(main, "generate_post_content", select)
-    monkeypatch.setattr(main, "save_grants_batch", saves.extend)
-    monkeypatch.setattr(main, "publish_post", lambda *args: sends.append(True) or True)
+    monkeypatch.setattr(publishing, "generate_post_content", select)
+    monkeypatch.setattr(runtime, "save_grants_batch", saves.extend)
+    monkeypatch.setattr(runtime, "publish_post", lambda *args: sends.append(True) or True)
     rows = [{**grant(n), "summary": "x" * 6000} for n in range(32)]
-    assert main.publish(rows) == 8
-    assert len(calls) == main.MAX_POST_PER_RUN and len(sends) == 1
+    assert publishing.publish(rows) == 8
+    assert len(calls) == publishing.MAX_POST_PER_RUN and len(sends) == 1
     assert len(saves) == 8 and all(row["status"] == "posted" for row in saves)
 
 
 def test_verified_digest_is_not_failed_by_another_unverified_batch(monkeypatch):
-    monkeypatch.setattr(main, "DB_READY", False)
+    monkeypatch.setattr(runtime, "DB_READY", False)
     rows = [{**grant(n), "summary": "x" * 6000} for n in range(2)]
     replies = [{"cards": [{"name": rows[0]["title"], "url": rows[0]["url"], "_source": rows[0]}]},
                {"cards": [], "unverified_urls": [rows[1]["url"]]}]
-    monkeypatch.setattr(main, "generate_post_content", lambda batch: replies.pop(0))
+    monkeypatch.setattr(publishing, "generate_post_content", lambda batch: replies.pop(0))
     sends, saves = [], []
-    monkeypatch.setattr(main, "publish_post", lambda *args: sends.append(True) or True)
-    monkeypatch.setattr(main, "save_grants_batch", saves.extend)
-    assert main.publish(rows) == 1
+    monkeypatch.setattr(runtime, "publish_post", lambda *args: sends.append(True) or True)
+    monkeypatch.setattr(runtime, "save_grants_batch", saves.extend)
+    assert publishing.publish(rows) == 1
     assert len(sends) == 1 and len(saves) == 1
     assert saves[0]["grant"]["url"] == rows[0]["url"]
-    assert main.PUBLISH_ISSUES
+    assert publishing.PUBLISH_ISSUES
 
 
 def test_pipeline_keeps_healthy_programme_when_another_official_page_is_down(monkeypatch):
     db = use_database(monkeypatch)
     rows = [grant(1), grant(2)]
-    monkeypatch.setattr(main, "DRY_RUN", False)
-    monkeypatch.setattr(main, "DB_READY", True)
-    monkeypatch.setattr(main, "CHANNEL_ID", "@Nova_Grants")
+    monkeypatch.setattr(runtime, "DRY_RUN", False)
+    monkeypatch.setattr(runtime, "DB_READY", True)
+    monkeypatch.setattr(runtime, "CHANNEL_ID", "@Nova_Grants")
     monkeypatch.setattr(main, "init_db", lambda **kwargs: True)
     monkeypatch.setattr(main, "send_reminders", lambda: None)
     monkeypatch.setattr(main, "collect_candidates", lambda: rows)
@@ -336,9 +339,9 @@ def test_pipeline_keeps_healthy_programme_when_another_official_page_is_down(mon
     def select(batch):
         assert len(batch) == 1 and batch[0]["url"] == rows[1]["url"]
         return {"cards": [{"name": batch[0]["title"], "url": batch[0]["url"], "_source": batch[0]}]}
-    monkeypatch.setattr(main, "generate_post_content", select)
+    monkeypatch.setattr(publishing, "generate_post_content", select)
     sends = []
-    monkeypatch.setattr(main, "publish_post", lambda *args: sends.append(True) or True)
+    monkeypatch.setattr(runtime, "publish_post", lambda *args: sends.append(True) or True)
     main.run()
     assert len(sends) == 1
     assert any(r["status"] == "posted" and r["url"] == rows[1]["url"] for r in db.rows)
@@ -347,9 +350,9 @@ def test_pipeline_keeps_healthy_programme_when_another_official_page_is_down(mon
 
 def test_full_official_outage_leaves_all_sources_retryable_without_publication(monkeypatch):
     db = use_database(monkeypatch)
-    monkeypatch.setattr(main, "DRY_RUN", False)
-    monkeypatch.setattr(main, "DB_READY", True)
-    monkeypatch.setattr(main, "CHANNEL_ID", "@Nova_Grants")
+    monkeypatch.setattr(runtime, "DRY_RUN", False)
+    monkeypatch.setattr(runtime, "DB_READY", True)
+    monkeypatch.setattr(runtime, "CHANNEL_ID", "@Nova_Grants")
     monkeypatch.setattr(main, "init_db", lambda **kwargs: True)
     monkeypatch.setattr(main, "send_reminders", lambda: None)
     monkeypatch.setattr(main, "collect_candidates", lambda: [grant()])
@@ -357,7 +360,7 @@ def test_full_official_outage_leaves_all_sources_retryable_without_publication(m
     monkeypatch.setattr(main, "deduplicate", lambda candidates: candidates)
     monkeypatch.setattr(official_evidence, "_get", lambda url: None)
     sends = []
-    monkeypatch.setattr(main, "publish_post", lambda *args: sends.append(True) or True)
+    monkeypatch.setattr(runtime, "publish_post", lambda *args: sends.append(True) or True)
     with pytest.raises(RuntimeError, match="Rasmiy sahifalardan"):
         main.run()
     assert sends == [] and db.rows == []

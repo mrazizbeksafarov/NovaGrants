@@ -234,6 +234,50 @@ def _try_build(y, m, d):
         return None
 
 
+def dates_in(chunk: str, *, include_past: bool = False) -> list:
+    """Unambiguous complete dates; past ones only on request."""
+    now = datetime.now(timezone.utc)
+    horizon = now + timedelta(days=730)          # 2 yildan uzoq sanalar shubhali
+    found = []
+    for pat in _DATE_PATTERNS:
+        for m in pat.finditer(chunk):
+            g = m.groups()
+            dt = None
+            if pat is _DATE_PATTERNS[0]:
+                mon = _MONTHS.get(g[1].lower())
+                if mon:
+                    dt = _try_build(int(g[2]), mon, int(g[0]))
+            elif pat is _DATE_PATTERNS[1]:
+                mon = _MONTHS.get(g[0].lower())
+                if mon:
+                    dt = _try_build(int(g[2]), mon, int(g[1]))
+            elif pat is _DATE_PATTERNS[2]:
+                dt = _try_build(int(g[0]), int(g[1]), int(g[2]))
+            else:
+                # 31/12/2026 va 12/31/2026 — ikkalasi ham uchraydi.
+                # Ilgari doim DD/MM deb o'qilardi, ya'ni amerikacha
+                # manbalarda sana noto'g'ri chiqardi (03/12 -> 3-dekabr,
+                # aslida 12-mart). Endi qaysi raqam 12 dan katta ekaniga
+                # qarab hal qilamiz; ikkalasi ham <=12 bo'lsa xalqaro
+                # ko'rinish (DD/MM) ustun, chunki manbalarimiz asosan
+                # Yevropa va Osiyodan.
+                a, b, year = int(g[0]), int(g[1]), int(g[2])
+                if a > 12 >= b:
+                    dt = _try_build(year, b, a)          # DD/MM
+                elif b > 12 >= a:
+                    dt = _try_build(year, a, b)          # MM/DD
+                elif a == b:
+                    dt = _try_build(year, b, a)
+                elif re.search(r"DD/MM|DD.MM", chunk, re.I):
+                    dt = _try_build(year, b, a)
+                elif re.search(r"MM/DD|MM.DD", chunk, re.I):
+                    dt = _try_build(year, a, b)
+                # Otherwise ambiguous numeric dates stay unknown.
+            if dt and (include_past or now <= dt) and dt <= horizon:
+                found.append(dt)
+    return found
+
+
 def extract_deadline(text: str, *, include_past: bool = False):
     """Matndan oxirgi muddatni topadi. Topilmasa None.
 
@@ -243,54 +287,11 @@ def extract_deadline(text: str, *, include_past: bool = False):
     if not text:
         return None
 
-    now = datetime.now(timezone.utc)
-    horizon = now + timedelta(days=730)          # 2 yildan uzoq sanalar shubhali
-
-    def scan(chunk):
-        found = []
-        for pat in _DATE_PATTERNS:
-            for m in pat.finditer(chunk):
-                g = m.groups()
-                dt = None
-                if pat is _DATE_PATTERNS[0]:
-                    mon = _MONTHS.get(g[1].lower())
-                    if mon:
-                        dt = _try_build(int(g[2]), mon, int(g[0]))
-                elif pat is _DATE_PATTERNS[1]:
-                    mon = _MONTHS.get(g[0].lower())
-                    if mon:
-                        dt = _try_build(int(g[2]), mon, int(g[1]))
-                elif pat is _DATE_PATTERNS[2]:
-                    dt = _try_build(int(g[0]), int(g[1]), int(g[2]))
-                else:
-                    # 31/12/2026 va 12/31/2026 — ikkalasi ham uchraydi.
-                    # Ilgari doim DD/MM deb o'qilardi, ya'ni amerikacha
-                    # manbalarda sana noto'g'ri chiqardi (03/12 -> 3-dekabr,
-                    # aslida 12-mart). Endi qaysi raqam 12 dan katta ekaniga
-                    # qarab hal qilamiz; ikkalasi ham <=12 bo'lsa xalqaro
-                    # ko'rinish (DD/MM) ustun, chunki manbalarimiz asosan
-                    # Yevropa va Osiyodan.
-                    a, b, year = int(g[0]), int(g[1]), int(g[2])
-                    if a > 12 >= b:
-                        dt = _try_build(year, b, a)          # DD/MM
-                    elif b > 12 >= a:
-                        dt = _try_build(year, a, b)          # MM/DD
-                    elif a == b:
-                        dt = _try_build(year, b, a)
-                    elif re.search(r"DD/MM|DD.MM", chunk, re.I):
-                        dt = _try_build(year, b, a)
-                    elif re.search(r"MM/DD|MM.DD", chunk, re.I):
-                        dt = _try_build(year, a, b)
-                    # Otherwise ambiguous numeric dates stay unknown.
-                if dt and (include_past or now <= dt) and dt <= horizon:
-                    found.append(dt)
-        return found
-
     # 1) "deadline ..." atrofidagi sanalar ustuvor
     contexts = [re.split(r"\b(?:event\s+(?:starts?|dates?)|programme?\s+(?:starts?|begins?|dates?)|course\s+starts?)\b",
                          m.group(0), maxsplit=1, flags=re.I)[0]
                 for m in _DEADLINE_CONTEXT.finditer(text)]
-    hits = [dt for ctx in contexts for dt in scan(ctx)]
+    hits = [dt for ctx in contexts for dt in dates_in(ctx, include_past=include_past)]
     if not hits:
         return None
     return max(hits) if include_past else min(hits)

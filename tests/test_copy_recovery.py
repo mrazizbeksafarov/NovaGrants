@@ -2,26 +2,27 @@ import pytest
 from copy import deepcopy
 
 import ai_agent
-import main
+import publishing
+import runtime
 from test_sources_and_rich import item, card
 
 
 def test_official_screening_batches_use_one_page_with_all_evidence():
     rows = [item(n, official_evidence_url=f"https://official.example/{n}") for n in range(15)]
-    batches = list(main.editorial_batches(rows))
+    batches = list(publishing.editorial_batches(rows))
     assert max(map(len, batches)) == 1 and sum(map(len, batches)) == 15
 
 
 def test_every_official_candidate_in_daily_input_budget_gets_a_decision(monkeypatch):
     rows = [item(n, url=f"https://official.example/{n}", official_evidence_url=f"https://official.example/{n}") for n in range(16)]
     calls = []
-    monkeypatch.setattr(main, "DB_READY", False)
-    monkeypatch.setattr(main, "DRY_RUN", True)
+    monkeypatch.setattr(runtime, "DB_READY", False)
+    monkeypatch.setattr(runtime, "DRY_RUN", True)
     def decide(batch):
         calls.extend(batch)
         return {"cards": [], "rejected_urls": [g["url"] for g in batch]}
-    monkeypatch.setattr(main, "generate_post_content", decide)
-    assert main.publish(rows) == 0
+    monkeypatch.setattr(publishing, "generate_post_content", decide)
+    assert publishing.publish(rows) == 0
     assert {g["url"] for g in calls} == {g["url"] for g in rows}
 
 
@@ -81,45 +82,45 @@ def test_failed_copy_repair_does_not_block_a_verified_opportunity(monkeypatch):
 def test_official_batches_follow_provider_availability(monkeypatch):
     rows = [item(n, url=f"https://official.example/{n}", official_evidence_url=f"https://official.example/{n}",
                  summary="x" * 3000) for n in range(9)]
-    monkeypatch.setattr(main.ai_agent, "gemini_available", lambda: True)
-    assert [len(b) for b in main.editorial_batches(rows)] == [4, 4, 1]
-    monkeypatch.setattr(main.ai_agent, "gemini_available", lambda: False)
-    assert [len(b) for b in main.editorial_batches(rows)] == [1] * 9
+    monkeypatch.setattr(publishing.ai_agent, "gemini_available", lambda: True)
+    assert [len(b) for b in publishing.editorial_batches(rows)] == [4, 4, 1]
+    monkeypatch.setattr(publishing.ai_agent, "gemini_available", lambda: False)
+    assert [len(b) for b in publishing.editorial_batches(rows)] == [1] * 9
 
 
 def test_editorial_phase_stops_at_time_budget_and_leaves_rest_retryable(monkeypatch):
     rows = [item(n, url=f"https://official.example/{n}", official_evidence_url=f"https://official.example/{n}") for n in range(6)]
-    monkeypatch.setattr(main, "DB_READY", False)
-    monkeypatch.setattr(main, "DRY_RUN", True)
-    monkeypatch.setattr(main.ai_agent, "gemini_available", lambda: False)
+    monkeypatch.setattr(runtime, "DB_READY", False)
+    monkeypatch.setattr(runtime, "DRY_RUN", True)
+    monkeypatch.setattr(publishing.ai_agent, "gemini_available", lambda: False)
     clock = [0.0]
-    monkeypatch.setattr(main.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(publishing.time, "monotonic", lambda: clock[0])
     seen, saved = [], []
     def decide(batch):
         seen.extend(batch)
-        clock[0] += main.EDITORIAL_TIME_BUDGET_SECONDS / 2 + 1
+        clock[0] += publishing.EDITORIAL_TIME_BUDGET_SECONDS / 2 + 1
         return {"cards": [], "rejected_urls": [g["url"] for g in batch]}
-    monkeypatch.setattr(main, "generate_post_content", decide)
-    monkeypatch.setattr(main, "save_grants_batch", saved.extend)
-    assert main.publish(rows) == 0
+    monkeypatch.setattr(publishing, "generate_post_content", decide)
+    monkeypatch.setattr(runtime, "save_grants_batch", saved.extend)
+    assert publishing.publish(rows) == 0
     assert len(seen) == 2
     assert {row["grant"]["url"] for row in saved} == {g["url"] for g in seen}
 
 
 def test_screening_stops_when_every_provider_is_out_of_quota(monkeypatch):
     rows = [item(n, url=f"https://official.example/{n}", official_evidence_url=f"https://official.example/{n}") for n in range(5)]
-    monkeypatch.setattr(main, "DB_READY", False)
-    monkeypatch.setattr(main, "DRY_RUN", True)
-    monkeypatch.setattr(main.ai_agent, "gemini_available", lambda: False)
+    monkeypatch.setattr(runtime, "DB_READY", False)
+    monkeypatch.setattr(runtime, "DRY_RUN", True)
+    monkeypatch.setattr(publishing.ai_agent, "gemini_available", lambda: False)
     state = {"left": True}
-    monkeypatch.setattr(main.ai_agent, "any_provider_available", lambda: state["left"])
+    monkeypatch.setattr(publishing.ai_agent, "any_provider_available", lambda: state["left"])
     seen, saved = [], []
     def decide(batch):
         seen.extend(batch)
         state["left"] = False
         return None
-    monkeypatch.setattr(main, "generate_post_content", decide)
-    monkeypatch.setattr(main, "save_grants_batch", saved.extend)
+    monkeypatch.setattr(publishing, "generate_post_content", decide)
+    monkeypatch.setattr(runtime, "save_grants_batch", saved.extend)
     with pytest.raises(RuntimeError, match="AI"):
-        main.publish(rows)
+        publishing.publish(rows)
     assert len(seen) == 1 and saved == []

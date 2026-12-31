@@ -42,6 +42,23 @@ MAX_BLOCKS_PER_MESSAGE = 450  # includes nested blocks and list items
 class DeliveryUncertain(RuntimeError):
     """Telegram may have accepted a write; never resend or fall back blindly."""
 
+
+NOT_SENT = "not_sent:"
+
+
+def _never_arrived(exc) -> bool:
+    """True only when Telegram cannot have received the complete request.
+
+    A failed connect sends nothing. A write that timed out leaves the HTTP body
+    shorter than its Content-Length, so the request is never executed. A read
+    timeout or a dropped connection after the body proves nothing.
+    """
+    if isinstance(exc, requests.ConnectTimeout):
+        return True
+    text = str(exc)
+    return "write operation timed out" in text or any(
+        name in text for name in ("NewConnectionError", "NameResolutionError", "Failed to establish a new connection"))
+
 # Telegram HTML rejimida ruxsat etilgan teglar (rasmiy hujjat: core.telegram.org/bots/api)
 # blockquote va "blockquote expandable" (yig'iladigan iqtibos) hamda tg-emoji —
 # Telegram keyingi versiyalarda qo'shgan imkoniyatlar.
@@ -246,14 +263,16 @@ def _post(payload: dict, method: str = "sendMessage") -> tuple:
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/{method}"
     try:
         if method == "sendRichMessage" and "attach://nova_cover" in str(payload):
-            cover = Path(__file__).resolve().parent / "assets" / "nova-grants-cover.png"
+            cover = Path(__file__).resolve().parent / "assets" / "nova-grants-cover.jpg"
             with cover.open("rb") as media:
                 data = {key: json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else value
                         for key, value in payload.items()}
-                resp = requests.post(url, data=data, files={"nova_cover": (cover.name, media, "image/png")}, timeout=45)
+                resp = requests.post(url, data=data, files={"nova_cover": (cover.name, media, "image/jpeg")}, timeout=(15, 90))
         else:
             resp = requests.post(url, json=payload, timeout=30)
     except requests.RequestException as exc:
+        if _never_arrived(exc):
+            return False, NOT_SENT + type(exc).__name__
         raise DeliveryUncertain("Telegram javobi noma'lum; avtomatik qayta yuborilmadi") from exc
     except Exception as e:
         return False, type(e).__name__
@@ -461,6 +480,10 @@ def send_rich_message(blocks: list, plain_text: str = "", target_chat_id: str = 
                 wait = int(err.split(":")[1]) + 1
                 print(f"  ⏳ Limit (429). {wait}s kutilmoqda...")
                 time.sleep(wait)
+                continue
+            if err.startswith(NOT_SENT) and attempt + 1 < MAX_SEND_RETRY:
+                print(f"  ⏳ So'rov Telegram'ga yetib bormadi; {10 * (attempt + 1)}s dan keyin qayta uriniladi.")
+                time.sleep(10 * (attempt + 1))
                 continue
             print(f"  ⚠️  Rich xabar yuborilmadi: {err}")
             return False, sent_count              # HTML zaxirasiga o'tamiz

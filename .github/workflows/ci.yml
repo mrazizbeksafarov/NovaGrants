@@ -25,6 +25,12 @@ jobs:
       - run: python -m pip install --upgrade 'pip>=26.2,<27'
       - run: python -m pip install -r requirements.txt -c constraints.txt
       - run: python -m pytest tests/ -q
+      # Sanaga bog'liq test 2026-11-22 da haqiqiy botni to'xtatgan edi.
+      - name: Testlar kelajak sanalarda
+        run: |
+          for days in 15 45 110 200 300; do
+            NOVA_TEST_DAYS_AHEAD=$days python -m pytest tests/ -q
+          done
       - run: python tools/check_rich_spec.py
 
   audit:

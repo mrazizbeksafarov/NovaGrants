@@ -56,7 +56,16 @@ AGGREGATORS = {
     "grantgo.uz", "joinyouth.uz", "startupbase.uz", "theglobalscholarship.org",
     "globalscholarship.com", "scholarshipscorner.com",
     "opportunitiespedia.com", "fullyscholarships.com", "youthbreaktheboundaries.com",
-    "greatyop.com",
+    "greatyop.com", "mentorgo.uz",
+}
+
+# These names cover many separate programmes, or are the institution itself.
+# On their own they never identify ONE programme: treating "erasmus" as one
+# silently dropped every other Erasmus Mundus master as a duplicate.
+UMBRELLA_NAMES = {
+    "erasmus", "daad", "mext", "gks", "csc", "fulbright", "eyuf", "vlir", "nuffic",
+    "mitacs", "amgen", "cern", "desy", "oist", "epfl", "eth", "kaist", "gist", "vub",
+    "gates", "ams", "flex", "epp",
 }
 
 # Nufuzli rasmiy grant va dasturlar domenlari (darhol ishoniladi)
@@ -249,8 +258,7 @@ ENTITY_DOMAINS = {
 }
 
 SINGLE_PROGRAM_ORGS = {
-    "turkiyeburslari", "chevening", "fulbright", "mext", "eyuf",
-    "stipendiumhungaricum", "schwarzman", "rhodes", "gatescambridge"
+    "turkiyeburslari", "chevening", "stipendiumhungaricum", "schwarzman", "rhodes", "gatescambridge"
 }
 
 
@@ -297,23 +305,18 @@ def program_fingerprint(title: str, url: str = "") -> str:
             if _mentions_brand(brand, combined):
                 org = brand
                 break
-    acronym = ""
-    for ac in KNOWN_ACRONYMS:
-        if re.search(r"(?<![a-z])" + re.escape(ac) + r"(?![a-z])", combined):
-            acronym = ac.replace("-", "")
-            break
-    if org and acronym:
-        return org if org == acronym else f"{org}:{acronym}"
-    if acronym:
-        return acronym
     if org in SINGLE_PROGRAM_ORGS:
         return org
+    acronym = next((ac.replace("-", "") for ac in KNOWN_ACRONYMS
+                    if ac not in UMBRELLA_NAMES and ac != org
+                    and re.search(r"(?<![a-z])" + re.escape(ac) + r"(?![a-z])", combined)), "")
+    if acronym:
+        return f"{org}:{acronym}" if org else acronym
     if org:
         words = [w for w in re.findall(r"[a-z0-9]{4,}", t_str.lower())
                  if w not in _STOPWORDS and w != org]
         if words:
-            return f"{org}:{'-'.join(sorted(words)[:3])}"
-        return org
+            return f"{org}:{'-'.join(sorted(set(words))[:8])}"
     return ""
 
 
