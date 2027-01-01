@@ -587,6 +587,8 @@ def _attach_urls(content: dict, grants: list) -> dict:
             # still useful, but the post says where it came from.
             card["deadline_iso"] = validate_deadline_iso(source.get("listing_deadline_iso"))
             card["deadline_from_listing"] = bool(card["deadline_iso"])
+        elif source.get("evidence_from_listing") and card["deadline_iso"] != source.get("official_deadline_iso"):
+            card["deadline_from_listing"] = True      # the official page could not confirm it
 
         valid.append(card)
         seen_indexes.add(idx)

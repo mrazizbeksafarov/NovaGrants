@@ -49,12 +49,17 @@ def readable_text(node) -> str:
     return "\n".join(line for line in lines if line)
 
 
-def opportunity_summary(raw: str, limit: int = 1800) -> str:
-    """Retain an introduction plus evidence; do not discard late eligibility lists."""
+def article_text(raw: str) -> str:
+    """The whole readable text, without menus and scripts."""
     soup = BeautifulSoup(raw or "", "html.parser")
     for node in soup.select("script, style, nav, footer, aside"):
         node.decompose()
-    text = readable_text(soup)
+    return readable_text(soup)
+
+
+def opportunity_summary(raw: str, limit: int = 1800) -> str:
+    """Retain an introduction plus evidence; do not discard late eligibility lists."""
+    text = article_text(raw)
     if len(text) <= limit:
         return text
 

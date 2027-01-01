@@ -7,9 +7,10 @@ from collections import defaultdict, deque
 import retry_memory
 import runtime
 import selection_audit
-from deadlines import LISTING_HORIZON, find_deadline, iso
+from deadlines import find_deadline, iso, listing_deadline
 from filters import discovery_decision
 from link_resolver import resolve_grant
+from opportunity_content import article_text
 from scraper import fetch_all
 from selection_policy import discovery_priority
 
@@ -114,14 +115,20 @@ def resolve_links(items):
     return ok
 
 
+def _listing_text(grant):
+    """The whole announcement: `summary` is cut and often loses the date."""
+    body = grant.get("article_text") or article_text(grant.get("feed_html")) or ""
+    summary = str(grant.get("summary") or "")
+    return f"{grant.get('title', '')}\n{body if len(body) > len(summary) else summary}"
+
+
 def enrich_deadlines(items):
     """The official page's date wins; the announcement's date is kept apart."""
     for g in items:
         text = f"{g.get('title', '')}\n{g.get('summary', '')}"
         if "listing_deadline_iso" not in g:
-            g["listing_deadline_iso"] = iso(find_deadline(text, yearless=LISTING_HORIZON)[0])
-        if g.get("official_evidence_url"):
-            g["deadline_iso"] = g.get("official_deadline_iso") or iso(find_deadline(text)[0])
-        else:
-            g["deadline_iso"] = g["listing_deadline_iso"]
+            # The summary may hold a date the article text lost, e.g. in an inbox item.
+            g["listing_deadline_iso"] = iso(listing_deadline(_listing_text(g)) or listing_deadline(text))
+        fallback = iso(find_deadline(text)[0]) if g.get("official_evidence_url") else g["listing_deadline_iso"]
+        g["deadline_iso"] = g.get("official_deadline_iso") or fallback
     return items
