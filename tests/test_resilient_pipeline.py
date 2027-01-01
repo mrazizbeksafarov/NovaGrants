@@ -1,5 +1,8 @@
 """Fault injection for service outages, lost acknowledgments and source drift."""
 
+import json
+import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -397,6 +400,23 @@ def test_startup_alert_requires_no_third_party_dependencies_and_hides_token(monk
     assert workflow_alert.send_startup_alert()
     assert b"actions/runs/456" in calls[0]
     assert "secret-test-token" not in capsys.readouterr().out
+
+
+def test_failed_test_warns_but_does_not_stop_the_daily_bot(monkeypatch):
+    workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/bot_schedule.yml").read_text("utf-8")
+    steps = re.split(r"\n      - name: ", workflow)
+    tests = next(s for s in steps if "pytest tests/" in s)
+    assert "continue-on-error: true" in tests and "id: tests" in tests
+    assert any("steps.tests.outcome == 'failure'" in s and "workflow_alert.py" in s for s in steps)
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "secret-test-token")
+    monkeypatch.setenv("ADMIN_ID", "123")
+    monkeypatch.setenv("NOVA_BOT_OUTCOME", "tests-failed")
+    calls = []
+    connection = SimpleNamespace(request=lambda *a, **k: calls.append(json.loads(k["body"])["text"]),
+        close=lambda: None, getresponse=lambda: SimpleNamespace(status=200, read=lambda: b'{"ok":true}'))
+    monkeypatch.setattr(workflow_alert.http.client, "HTTPSConnection", lambda *args, **kwargs: connection)
+    assert workflow_alert.send_startup_alert()
+    assert "davom etmoqda" in calls[0]
 
 
 def test_startup_alert_failure_does_not_expose_secret_in_exception(monkeypatch, capsys):

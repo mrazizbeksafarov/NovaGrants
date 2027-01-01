@@ -16,6 +16,8 @@ def send_startup_alert():
         return False
     if os.getenv("NOVA_BOT_OUTCOME") == "failure":
         text = "Nova Grants: yurish yakunlanmadi. Log va yuborish jurnalini tekshiring; yetkazilgan post qayta yuborilmaydi."
+    elif os.getenv("NOVA_BOT_OUTCOME") == "tests-failed":
+        text = "Nova Grants: testlardan biri yiqildi, lekin bot ishlashda davom etmoqda. Logni tekshiring."
     else:
         text = "Nova Grants: tayyorlash yoki tekshirish bosqichi tugamadi; bot ishga tushmadi."
     if re.fullmatch(r"[\w.-]+/[\w.-]+", repo) and run.isdigit():
