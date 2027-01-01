@@ -16,6 +16,7 @@ import link_resolver
 import main
 import official_evidence
 import publishing
+import reminders
 import retry_memory
 import runtime
 import telegram_bot
@@ -308,6 +309,24 @@ def test_date_without_official_evidence_is_labelled_unless_official():
     official = deadlines.iso(SOON + timedelta(days=3))
     card = card_for({**base, "official_deadline_iso": official})
     assert card["deadline_iso"][:10] == official[:10] and not card.get("deadline_from_listing")
+
+
+def test_reminder_keeps_the_saved_deadline_when_the_official_page_has_none(monkeypatch):
+    near, official = NOW + timedelta(days=3), NOW + timedelta(days=4)
+    sent, page_date = [], {}
+    monkeypatch.setattr(runtime, "DB_READY", False)
+    monkeypatch.setattr(reminders, "get_grants_nearing_deadline", lambda days: [{**grant(), "deadline": near.isoformat()}])
+    monkeypatch.setattr(reminders, "verify_official_pages", lambda items: [
+        official_evidence.Evidence({**g, **page_date, "official_evidence_url": g["url"], "summary": "Official page."}, "ready") for g in items])
+    monkeypatch.setattr(publishing, "generate_post_content", lambda batch: _attach_urls(
+        {"cards": [{"index": 1, "name": "Fellowship", "summary": "Tavsif", "eligibility": "Talabalar"}]}, batch))
+    monkeypatch.setattr(runtime, "publish_post", lambda blocks, html: sent.append(str(blocks) + html) or True)
+    monkeypatch.setattr(runtime, "mark_reminder_sent", lambda url: None)
+    reminders.send_reminders()
+    assert len(sent) == 1 and sent[0].count(reminders._deadline_label(near.isoformat()) + " (e'lon bo'yicha") == 2   # rich and HTML
+    page_date["official_deadline_iso"] = deadlines.iso(official)
+    reminders.send_reminders()
+    assert reminders._deadline_label(official.isoformat()) in sent[1] and "bo'yicha" not in sent[1]
 
 
 def test_official_deadline_wins_over_the_announcement():

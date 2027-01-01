@@ -11,7 +11,7 @@ from discovery import enrich_deadlines
 from filters import validate_deadline_iso
 from link_resolver import is_aggregator, is_blocked
 from official_evidence import verify_all as verify_official_pages
-from post_builder import CHANNEL_TAG, _deadline_label, _esc, _esc_attr, usable_cards
+from post_builder import CHANNEL_TAG, LISTING_NOTE, _deadline_label, _esc, _esc_attr, usable_cards
 from telegram_bot import fits_single_message
 
 REMINDER_ISSUES = []
@@ -64,6 +64,9 @@ def send_reminders():
         return
     valid = sorted(valid, key=lambda g: g["deadline"])[:8]
 
+    def deadline_text(g):
+        return _deadline_label(g.get("deadline")) + (LISTING_NOTE if g.get("deadline_from_listing") else "")
+
     def render_reminder(valid):
         # Rich ko'rinish: sarlavha + har bir imkoniyat uchun havolali qator
         blocks = [
@@ -75,7 +78,7 @@ def send_reminders():
             {"type": "list", "items": [
                 {"blocks": [{"type": "paragraph", "text": [
                     {"type": "url", "url": g["url"], "text": str(g["title"])[:120]},
-                    f" — {_deadline_label(g.get('deadline'))}",
+                    f" — {deadline_text(g)}",
                 ]}]} for g in valid
             ]},
             {"type": "paragraph", "text": "Kechikkan ariza qabul qilinmaydi."},
@@ -87,7 +90,7 @@ def send_reminders():
                 "Quyidagi imkoniyatlar uchun hujjat topshirish muddati tugayapti:", ""]
         for i, g in enumerate(valid, 1):
             html.append(f'{i}. <a href="{_esc_attr(g["url"])}">{_esc(str(g["title"])[:120])}</a>')
-            html.append(f"   <i>Muddat: {_deadline_label(g.get('deadline'))}</i>")
+            html.append(f"   <i>Muddat: {_esc(deadline_text(g))}</i>")
             html.append("")
         html.append("Kechikkan ariza qabul qilinmaydi.")
         html.append("")
@@ -119,8 +122,13 @@ def send_reminders():
 
 
 def revalidate_reminders(grants):
-    """Legacy posted rows must satisfy the same current policy as new posts."""
-    evidence = verify_official_pages(grants)
+    """Legacy posted rows must satisfy the same current policy as new posts.
+
+    The saved deadline stands in when the official page names no date; an
+    official date still wins, and the reminder says which one it shows.
+    """
+    evidence = verify_official_pages([
+        {**g, "listing_deadline_iso": validate_deadline_iso(str(g.get("deadline") or ""))} for g in grants])
     ready = []
     for item in evidence:
         selection_audit.record("reminder_evidence", item.grant, item.status, item.reason)
@@ -148,7 +156,8 @@ def revalidate_reminders(grants):
             remaining = datetime.fromisoformat(date.replace("Z", "+00:00")) - datetime.now(timezone.utc)
             if not timedelta(0) < remaining <= timedelta(days=5):
                 continue
-            selected.append({**card["_source"], "title": card["name"], "deadline": date})
+            selected.append({**card["_source"], "title": card["name"], "deadline": date,
+                             "deadline_from_listing": bool(card.get("deadline_from_listing"))})
         for url in content.get("rejected_urls", []):
             runtime.mark_reminder_sent(url)
         if content.get("unverified_urls"):
