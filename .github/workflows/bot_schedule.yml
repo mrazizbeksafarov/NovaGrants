@@ -63,13 +63,25 @@ jobs:
       - name: Mijoz holati
         run: python -c "import http_client; print('curl_cffi:', http_client.HAS_CURL)"
 
-      # Testlar tarmoqsiz ishlaydi va ~1 soniya oladi. Buzilgan kod kanalga
-      # chiqmasligi uchun botdan OLDIN turadi.
+      # Buzilgan kodni `main` ga CI qo'ymaydi (majburiy tekshiruvlar). Bu yerda
+      # testlar faqat OGOHLANTIRADI: sanaga bog'liq test 2026-11-22 va 2027-01-01
+      # da sog'lom botni to'xtatib, kunlik postni yo'qotgan edi.
       - name: Testlar
+        id: tests
+        continue-on-error: true
         run: python -m pytest tests/ -q
 
       - name: Rich blok sxemasini tekshirish
         run: python tools/check_rich_spec.py
+
+      - name: Yiqilgan test haqida ogohlantirish
+        if: ${{ steps.tests.outcome == 'failure' && inputs.dry_run != true }}
+        continue-on-error: true
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          ADMIN_ID: ${{ secrets.ADMIN_ID }}
+          NOVA_BOT_OUTCOME: tests-failed
+        run: python tools/workflow_alert.py
 
       - name: Adminga test xabari yuborish
         if: ${{ inputs.test_message }}

@@ -90,6 +90,7 @@ qarori va sababi bor; kalit va providerning xom payloadi saqlanmaydi.
 ```bash
 python -m pytest tests/ -q
 NOVA_TEST_DAYS_AHEAD=45 python -m pytest tests/ -q   # testlar boshqa sanada
+python tools/check_future_dates.py                    # keyingi 3 yilning chegara kunlari
 python tools/check_rich_spec.py
 python tools/audit_coverage.py --json discovery_audit.json
 python tools/review_queue.py --limit 50

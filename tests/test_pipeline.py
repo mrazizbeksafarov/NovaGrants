@@ -89,7 +89,8 @@ def test_deadline_kontekstdan_topiladi():
 
 def test_ddmm_va_mmdd_farqlanadi():
     """31/12 faqat DD/MM bo'la oladi; 12/31 faqat MM/DD."""
-    year = datetime.now(timezone.utc).year + 1
+    # Shu yil: keyingi yilning 31-dekabri 1-yanvarda 730 kunlik chegaradan chiqadi.
+    year = datetime.now(timezone.utc).year
     a = extract_deadline(f"Deadline 31/12/{year}")
     b = extract_deadline(f"Deadline 12/31/{year}")
     assert a is not None and (a.day, a.month) == (31, 12)
