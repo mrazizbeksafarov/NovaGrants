@@ -12,6 +12,7 @@ import deadlines
 import dedup
 import delivery_journal as journal
 import discovery
+import link_resolver
 import main
 import official_evidence
 import publishing
@@ -20,6 +21,7 @@ import runtime
 import telegram_bot
 from ai_agent import _attach_urls, _build_prompt
 from link_resolver import program_fingerprint
+from opportunity_content import opportunity_summary
 from post_builder import build_post
 from selection_policy import assess_exclusion
 from test_reliability import grant, use_database
@@ -240,6 +242,8 @@ def test_uzbek_until_suffix_is_a_deadline():
     months = "yanvar fevral mart aprel may iyun iyul avgust sentabr oktabr noyabr dekabr".split()
     name = months[SOON.month - 1]
     assert found(f"Hujjatlar {SOON.year}-yil {SOON.day}-{name}gacha qabul qilinadi") == SOON.date()
+    graduation = f"{SOON.year}-yil {SOON.day}-{name}gacha bakalavriatni tamomlaydigan nomzodlar qatnashadi"
+    assert found(graduation) is None and deadlines.listing_deadline(graduation) is None
 
 
 def test_ai_date_is_confirmed_by_its_place_on_the_page():
@@ -262,6 +266,48 @@ def test_announcement_deadline_survives_and_is_labelled():
     blocks, html = build_post("Test", [card])
     assert "e'lon bo'yicha" in str(blocks) and "e'lon bo'yicha" in html
     assert telegram_bot.fits_single_message(blocks, html)
+
+
+def test_deadline_cut_from_the_summary_is_read_from_the_whole_article():
+    body = ("<p>Deadline matters, so prepare before the deadline.</p>" + "<p>Benefits of the fellowship.</p>" * 200
+            + f"<p>The last date to apply is {SOON:%d %B %Y}.</p>")
+    g = {**grant(), "feed_html": body, "summary": opportunity_summary(body)}
+    assert found(g["summary"]) is None
+    assert discovery.enrich_deadlines([g])[0]["listing_deadline_iso"][:10] == SOON.date().isoformat()
+
+
+def test_article_deadline_is_the_repeated_one_not_the_nearest():
+    other, later = SOON - timedelta(days=9), SOON + timedelta(days=9)
+    article = (f"The application deadline is {SOON:%d %B %Y}.\nReferees: submit their letter by {later:%d %B %Y}\n"
+               f"Apply by {SOON:%d %B %Y}\nRelated\nAnother Summit, deadline {other:%d %B %Y}")
+    assert found(article) == other.date()
+    assert deadlines.listing_deadline(article).date() == SOON.date()
+    once = f"Deadline: {SOON:%d %B %Y}\nAnother Summit, deadline {other:%d %B %Y}"
+    assert deadlines.listing_deadline(once).date() == SOON.date()
+    assert deadlines.listing_deadline("No date") is None
+
+
+def test_excerpt_feed_takes_the_deadline_from_the_opened_article(monkeypatch):
+    official = grant()["url"]
+    page = (f'<article><p>{"Fully funded research fellowship. " * 10}</p><p>Deadline: {SOON:%d %B %Y}</p>'
+            f'<a href="{official}">Apply now</a></article>')
+    monkeypatch.setattr(link_resolver, "_get", lambda url, **kw: SimpleNamespace(status_code=200, url=url, text=page))
+    g = {**grant(), "url": "https://opportunitiescorners.com/fellowship/", "feed_html": "<p>Short excerpt […]</p>",
+         "summary": "Short excerpt […]"}
+    resolved = link_resolver.resolve_grant(g)
+    assert resolved["url"] == official
+    assert discovery.enrich_deadlines([resolved])[0]["listing_deadline_iso"][:10] == SOON.date().isoformat()
+
+
+def test_date_without_official_evidence_is_labelled_unless_official():
+    base = {**grant(), "evidence_from_listing": True, "summary": f"Deadline: {SOON:%d %B %Y}"}
+    def card_for(source):
+        discovery.enrich_deadlines([source])
+        return _attach_urls({"cards": [{"index": 1, "name": "F", "summary": "T", "eligibility": "Talabalar"}]}, [source])["cards"][0]
+    assert card_for(dict(base))["deadline_from_listing"]
+    official = deadlines.iso(SOON + timedelta(days=3))
+    card = card_for({**base, "official_deadline_iso": official})
+    assert card["deadline_iso"][:10] == official[:10] and not card.get("deadline_from_listing")
 
 
 def test_official_deadline_wins_over_the_announcement():

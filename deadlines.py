@@ -1,12 +1,15 @@
 """Find an application deadline and prove it, without guessing.
 
 Measured on 13 Nov - 25 Dec 2026: 80 of 143 published grants had no deadline.
-Three causes are handled here: official pages put the date before the label or
+The causes handled here: official pages put the date before the label or
 on the next line, announcements omit the year, and a correct AI date was thrown
-away unless its quote repeated the word "deadline".
+away unless its quote repeated the word "deadline". On 1 Jan 2027 three posts
+still had no date: the announcement was cut to 1800 characters before it was
+read. `listing_deadline` therefore takes the whole article.
 """
 
 import re
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 from filters import _DATE_PATTERNS, _MONTHS, _try_build, dates_in
@@ -19,8 +22,10 @@ LABEL = re.compile(
     r"|application\s+(?:period|window)"
     r"|oxirgi\s+(?:muddat|sana|kun)|so.nggi\s+(?:muddat|sana)|muddati?\b"
     r"|срок\s+подачи|крайний\s+срок|при[её]м\s+заявок\s+до|дедлайн", re.I)
-# "15-yanvargacha", "2027-yil 15-yanvarga qadar": the suffix itself is the label.
+# "15-yanvargacha", "2027-yil 15-yanvarga qadar": a deadline only on a line about
+# applying. "30-iyungacha tamomlaydigan nomzodlar" is a graduation date.
 UZ_UNTIL = re.compile(r"(?:(20\d{2})[\s-]*yil(?:ning)?\s+)?(\d{1,2})[\s-]*([a-z]{3,9}?)(?:gacha|ga\s+qadar)\b", re.I)
+UZ_APPLY = re.compile(r"ariza|hujjat|topshir|yubor|ro.yxatdan|qabul|muddat|ulgur|deadline", re.I)
 UZ_YEAR_FIRST = re.compile(r"\b(20\d{2})[\s-]*yil(?:ning)?,?\s+(\d{1,2})[\s-]*([a-z]{3,8})", re.I)
 NOT_APPLICATION = re.compile(
     r"\b(?:event\s+(?:starts?|dates?)|programme?\s+(?:starts?|begins?|dates?)|course\s+starts?"
@@ -84,11 +89,8 @@ def _windows(text):
         yield match, (after, before, "" if NOT_APPLICATION.search(following) else following)
 
 
-def find_deadline(text, *, yearless=None):
-    """(datetime, snippet) of the nearest open deadline, or (None, "").
-
-    `yearless` is the horizon for dates without a year: None refuses them.
-    """
+def _open_dates(text, yearless):
+    """Every open labelled (datetime, snippet), in text order; full dates win."""
     text = str(text or "")
     exact, inferred = [], []
     for match, windows in _windows(text):
@@ -106,7 +108,8 @@ def find_deadline(text, *, yearless=None):
                 if dates:
                     inferred.append((max(dates) if RANGE.search(match.group(0)) else min(dates), chunk.strip()))
                     break
-    for year, day, name in UZ_UNTIL.findall(text):
+    apply_lines = "\n".join(line for line in text.splitlines() if UZ_APPLY.search(line))
+    for year, day, name in UZ_UNTIL.findall(apply_lines):
         month = _MONTHS.get(name.lower())
         if month and year:
             date = _try_build(int(year), month, int(day))
@@ -114,11 +117,27 @@ def find_deadline(text, *, yearless=None):
                 exact.append((date, f"{year}-yil {day}-{name}gacha"))
         elif month and yearless:
             inferred += [(d, f"{day}-{name}gacha") for d in _yearless(f"{day}-{name}", yearless)]
-    pool = exact or inferred
-    if not pool:
-        return None, ""
-    date, snippet = min(pool, key=lambda item: item[0])
+    return exact or inferred
+
+
+def find_deadline(text, *, yearless=None):
+    """(datetime, snippet) of the nearest open deadline, or (None, "").
+
+    `yearless` is the horizon for dates without a year: None refuses them.
+    """
+    date, snippet = min(_open_dates(text, yearless), key=lambda item: item[0], default=(None, ""))
     return date, snippet[:200]
+
+
+def listing_deadline(text):
+    """The deadline of the programme a whole announcement is about.
+
+    Articles also name referee dates and other programmes' deadlines, so the
+    nearest date is often wrong there. The programme's own date is repeated
+    most; on a tie it is the one mentioned first.
+    """
+    dates = [date for date, _ in _open_dates(text, LISTING_HORIZON)]
+    return Counter(dates).most_common(1)[0][0] if dates else None
 
 
 def official_deadline(text):

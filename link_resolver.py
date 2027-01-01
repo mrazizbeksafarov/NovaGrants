@@ -22,7 +22,7 @@ from urllib.parse import urlparse, urlunparse, parse_qsl, urlencode, urljoin
 from bs4 import BeautifulSoup
 
 import http_client
-from opportunity_content import opportunity_summary
+from opportunity_content import article_text, opportunity_summary
 
 TIMEOUT = 15
 MAX_HOPS = 2                 # aggregator -> aggregator -> rasmiy sayt
@@ -520,12 +520,14 @@ def _collect_candidates(root, article_url: str, source_host: str) -> tuple:
     return external, internal_redirects
 
 
-def find_original_link(article_url: str, title: str = "") -> tuple:
+def find_original_link(article_url: str, title: str = "", article: dict = None) -> tuple:
     """Aggregator maqolasidan grantning rasmiy havolasini topadi.
 
     Qaytaradi: (havola, anchor_bahosi). Topilmasa ("", 0).
     Baho keyinchalik link_matches_title() da ishlatiladi — kuchli anchor
     ("Apply now", "Rasmiy veb-sayt") so'z mosligi talabini bekor qiladi.
+    `article` berilsa, ochilgan maqolaning to'liq matni unga yoziladi: RSS
+    ko'pincha faqat parchani beradi va muddat unda bo'lmaydi.
     """
     resp = _get(article_url)
     if resp is None or resp.status_code != 200:
@@ -539,6 +541,8 @@ def find_original_link(article_url: str, title: str = "") -> tuple:
         return "", 0
 
     source_host = host_of(article_url)
+    if article is not None:
+        article["article_text"] = article_text(str(_article_roots(soup)[0]))
 
     # Tor konteynerdan boshlaymiz (sidebar reklamalari tushmasin), tashqi
     # havola topilmasa kengroq doiraga o'tamiz.
@@ -756,8 +760,8 @@ def resolve_grant(grant: dict) -> dict:
 
     # Aggregator — ichidan qazib olamiz (kerak bo'lsa bir necha bosqichda)
     current = start
-    for _ in range(MAX_HOPS):
-        found, score = find_original_link(current, title=title)
+    for hop in range(MAX_HOPS):
+        found, score = find_original_link(current, title=title, article=None if hop else grant)
         if not found:
             break
         if not is_aggregator(found):
